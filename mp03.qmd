@@ -1,7 +1,1297 @@
+---
+title: "Mini-Project #03: Where My People At?"       
 
-  ---
-  title: "Mini-Project Placeholder"
-  ---
+author: "Carolina Lenes Arreola"             
+
+date: "November 27, 2026."
+format:
+  html:
+    echo: false
+---
+
+
+In this project we will use the American Community Survey (ACS) conducted by the US Census Bureau and the the NYC's primary database of buildings (PLUTO) to explore patterns of population density within the United States. Specifically, we will identify where Colombian-Americans live in NYC and where they have concentrated in the broader USA.
+
+
+# Data Acquisition 
+
+**Task 1. Data Acquisition- CBSA Population Breakdown**
+
+CBSA-level (geography = "cbsa") estimates. To evaluate Colombian-American communities at the national level, we pull the latest (2024) ACS-5 population totals across all U.S. Core Based Statistical Areas (CBSA) and cache the results locally in data/mp03.
+
+```{r}
+#| label: task1-cbsa-data
+#| message: false
+#| warning: false
+
+library(tidyverse)
+library(tidycensus)
+library(fs)
+library(gt)
+
+
+# Creation of project data directory
+dir_create("data/mp03")
+
+get_cbsa_colombian <- function() {
+  cache_file <- "data/mp03/cbsa_colombian_2024.csv"
   
-  This is a placeholder for STA9750 Mini-Project 3. Check back soon for more!
+  if (!file_exists(cache_file)) {
+    cbsa_raw <- get_acs(
+      geography = "cbsa",
+      variables = c(
+        total_pop = "B01003_001",
+        colombian_pop = "B03001_016"
+      ),
+      year = 2024,
+      survey = "acs5",
+      output = "wide"
+    )
+    write_csv(cbsa_raw, cache_file)
+  }
   
+  read_csv(cache_file, show_col_types = FALSE)
+}
+
+CBSA_DATA <- get_cbsa_colombian()
+
+CBSA_DATA |> 
+  mutate(pct_colombian = (colombian_popE / total_popE) * 100) |> 
+  slice_max(colombian_popE, n = 5) |> 
+  select(NAME, total_popE, colombian_popE, pct_colombian) |> 
+  gt() |> 
+  tab_header(
+    title = "Top 5 U.S. Metropolitan Areas by Colombian-American Population",
+    subtitle = "2024 5-Year American Community Survey (CBSA Level)"
+  ) |> 
+  cols_label(
+    NAME = "Metropolitan Area (CBSA)",
+    total_popE = "Total Population",
+    colombian_popE = "Colombian Population",
+    pct_colombian = "Share (%)"
+  ) |> 
+  fmt_number(columns = c(total_popE, colombian_popE), decimals = 0) |> 
+  fmt_number(columns = pct_colombian, decimals = 2)
+
+```
+
+
+**Task 2. Data Acquisition- NYC Tract Population Breakdown**
+
+Next, we retrieve census tract-level (geography = "tract") estimates of total population and Colombian-Americans across all 5 boroughs in New York City.
+
+```{r}
+#| label: task2-nyc-tracts
+#| message: false
+#| warning: false
+
+library(sf)
+
+get_nyc_tracts_colombian <- function() {
+  cache_file <- "data/mp03/nyc_tracts_colombian_2024.gpkg"
+  
+  if (!file_exists(cache_file)) {
+    # The 5 NYC Borough FIPS county codes:
+    # 005 = Bronx, 047 = Kings (Brooklyn), 061 = New York (Manhattan), 
+    # 081 = Queens, 085 = Richmond (Staten Island)
+    nyc_counties <- c("005", "047", "061", "081", "085")
+    
+    tracts_sf <- get_acs(
+      geography = "tract",
+      state = "NY",
+      county = nyc_counties,
+      variables = c(
+        total_pop = "B01003_001",
+        colombian_pop = "B03001_016"
+      ),
+      year = 2024,
+      survey = "acs5",
+      geometry = TRUE,
+      output = "wide"
+    )
+    write_sf(tracts_sf, cache_file)
+  }
+  
+  read_sf(cache_file)
+}
+
+NYC_TRACTS <- get_nyc_tracts_colombian()
+NYC_TRACTS |> 
+  st_drop_geometry() |> 
+  mutate(
+    Borough = case_when(
+      str_starts(GEOID, "36005") ~ "Bronx",
+      str_starts(GEOID, "36047") ~ "Brooklyn",
+      str_starts(GEOID, "36061") ~ "Manhattan",
+      str_starts(GEOID, "36081") ~ "Queens",
+      str_starts(GEOID, "36085") ~ "Staten Island"
+    )
+  ) |> 
+  group_by(Borough) |> 
+  summarise(
+    Tracts = n(),
+    Total_Pop = sum(total_popE, na.rm = TRUE),
+    Colombian_Pop = sum(colombian_popE, na.rm = TRUE),
+    .groups = "drop"
+  ) |> 
+  mutate(Share = (Colombian_Pop / Total_Pop) * 100) |> 
+  arrange(desc(Colombian_Pop)) |> 
+  gt() |> 
+  tab_header(
+    title = "Colombian-American Population Across New York City Boroughs",
+    subtitle = "Aggregated from 2024 5-Year ACS Census Tracts"
+  )
+
+```
+## NYC Neighborhoods- File Download
+
+**Task 3. Data Acquisition- NYC NTAs**
+
+For neighborhoods, we downloaded and unzipped the 2020 Neighborhood Tabulation Area (NTA). We used the download.file function, but to avoid any potential *404 Not Found* errors caused by quarterly filename changes on the NYC Department of City Planning page, we retrieve the official 2020 Neighborhood Tabulation Areas (NTA) file via its permanent NYC OpenData geospatial mirror (data.cityofnewyork.us/api/geospatial/9nt8-h7nd).
+
+```{r}
+#| label: task3-nyc-nta
+#| message: false
+#| warning: false
+
+library(sf)
+library(fs)
+library(dplyr)
+
+load_nyc_nta <- function() {
+  dir_create("data/mp03")
+  zip_file <- "data/mp03/nynta2020.zip"
+  extract_dir <- "data/mp03/nynta2020_shp"
+  
+  # 1. Check if already extracted; if not, download and unzip
+  if (!dir_exists(extract_dir) || length(dir_ls(extract_dir, glob = "*.shp")) == 0) {
+    if (!file_exists(zip_file)) {
+      # Official NYC Planning / Bytes of the Big Apple 2020 NTA Shapefile URL
+            # Build the full NYC OpenData 2020 NTA Shapefile URL using paste0()
+      nta_url <- paste0(
+        "https://",
+        "data.cityofnewyork.us/",
+        "api/geospatial/9nt8-h7nd",
+        "?method=export&format=Shapefile"
+      )
+
+      download.file(nta_url, destfile = zip_file, mode = "wb")
+    }
+    unzip(zip_file, exdir = extract_dir)
+  }
+  
+  # 2. Locate the .shp file inside the extracted folder and read it
+  shp_path <- dir_ls(extract_dir, glob = "*.shp")[1]
+  nta_sf <- read_sf(shp_path)
+  
+  # 3. Keep only helpful identification columns + geometry (using NYC OpenData lowercase names)
+  nta_clean <- nta_sf |> 
+    select(nta2020, ntaname, borocode, boroname, cdta2020, cdtaname, geometry)
+
+  
+  return(nta_clean)
+}
+
+NYC_NTA <- load_nyc_nta()
+
+NYC_NTA |> 
+  st_drop_geometry() |> 
+  group_by(boroname) |> 
+  summarise(
+    NTA_Count = n(),
+    CDTA_Count = n_distinct(cdta2020),
+    .groups = "drop"
+  ) |> 
+  arrange(desc(NTA_Count)) |> 
+  gt() |> 
+  tab_header(
+    title = "New York City 2020 Neighborhood Tabulation Areas (NTAs) by Borough",
+    subtitle = "Source: NYC Department of City Planning Shapefile"
+  ) |> 
+  cols_label(
+    boroname = "Borough",
+    NTA_Count = "Number of NTAs",
+    CDTA_Count = "Community District Tabulation Areas"
+  )
+
+```
+
+## Aggregating Tract Data to NTAs
+
+**Task 4. Aggregate Tract Data to the NTA Level**
+
+After getting our NYC's NTA map, we aggregate our population from tract to neighborhood level.
+
+```{r}
+#| label: task4-aggregate-tracts-to-nta
+#| message: false
+#| warning: false
+
+# 1. Align Coordinate Reference Systems (CRS) before spatial joining
+NYC_NTA_aligned <- st_transform(NYC_NTA, st_crs(NYC_TRACTS))
+
+# 2. Spatial join assigning each tract to the NTA with largest intersection
+tracts_with_nta <- st_join(
+  NYC_TRACTS, 
+  NYC_NTA_aligned, 
+  join = st_intersects, 
+  largest = TRUE
+)
+
+# 3. Drop geometry temporarily, aggregate by NTA, and reconnect to NTA shapes
+nta_pop_summary <- tracts_with_nta |> 
+  st_drop_geometry() |> 
+  group_by(nta2020, ntaname, boroname) |> 
+  summarise(
+    nta_total_pop     = sum(total_popE, na.rm = TRUE),
+    nta_colombian_pop = sum(colombian_popE, na.rm = TRUE),
+    .groups = "drop"
+  ) |> 
+  mutate(
+    pct_colombian = if_else(nta_total_pop > 0, (nta_colombian_pop / nta_total_pop) * 100, 0)
+  )
+
+NYC_NTA_POP <- NYC_NTA_aligned |> 
+  left_join(nta_pop_summary, by = c("nta2020", "ntaname", "boroname"))
+
+# Preview the top 5 NYC neighborhoods by Colombian population
+NYC_NTA_POP |> 
+  st_drop_geometry() |> 
+  slice_max(nta_colombian_pop, n = 5) |> 
+  select(ntaname, boroname, nta_total_pop, nta_colombian_pop, pct_colombian) |> 
+  gt() |> 
+  tab_header(
+    title = "Top 5 NYC Neighborhoods (NTAs) by Colombian-American Population",
+    subtitle = "Spatially aggregated from 2024 ACS-5 Tracts"
+  )
+
+```
+
+## NYC Pluto -API Usage
+
+**Task 5. Download PLUTO** 
+
+```{r}
+#| label: task5-pluto-api
+#| message: false
+#| warning: false
+
+library(httr2)
+library(readr)
+library(dplyr)
+library(fs)
+
+load_nyc_pluto <- function() {
+  dir_create("data/mp03")
+  cache_file <- "data/mp03/pluto_slim_2025.csv"
+  
+  if (!file_exists(cache_file)) {
+    base_url <- paste0("https://", "data.cityofnewyork.us/", "resource/64uk-42ks.csv")
+    limit <- 25000
+    offset <- 0
+    all_batches <- list()
+    batch_num <- 1
+    
+    cols_needed <- "bct2020,unitsres,resarea,officearea,comarea,bldgarea,numfloors,borough"
+    
+    repeat {
+      req <- request(base_url) |> 
+        req_url_query(
+          `$select` = cols_needed,
+          `$limit`  = limit,
+          `$offset` = offset
+        ) |> 
+        req_headers(`User-Agent` = "STA9750-Student-Project") |> 
+        req_timeout(60) |> 
+        req_retry(max_tries = 5, backoff = ~ 5)
+      
+      resp <- req_perform(req)
+      batch_df <- read_csv(resp_body_string(resp), show_col_types = FALSE)
+      
+      all_batches[[batch_num]] <- batch_df
+      message(sprintf("Downloaded batch %d (rows %d to %d)", batch_num, offset + 1, offset + nrow(batch_df)))
+      
+      if (nrow(batch_df) < limit) {
+        break
+      }
+      
+      offset <- offset + limit
+      batch_num <- batch_num + 1
+    }
+    
+    pluto_combined <- bind_rows(all_batches)
+    write_csv(pluto_combined, cache_file)
+  }
+  
+  read_csv(cache_file, show_col_types = FALSE)
+}
+
+NYC_PLUTO <- load_nyc_pluto()
+
+# Intagration of PLUTO with Census Tracts and NTAs
+
+pluto_clean <- NYC_PLUTO |> 
+  filter(!is.na(bct2020)) |> 
+  mutate(
+    bct_str = sprintf("%07d", as.integer(bct2020)),
+    boro_digit = substr(bct_str, 1, 1),
+    tract_6 = substr(bct_str, 2, 7),
+    county_fips = case_when(
+      boro_digit == "1" ~ "061", # Manhattan
+      boro_digit == "2" ~ "005", # Bronx
+      boro_digit == "3" ~ "047", # Brooklyn
+      boro_digit == "4" ~ "081", # Queens
+      boro_digit == "5" ~ "085", # Staten Island
+      TRUE ~ NA_character_
+    ),
+    GEOID = paste0("36", county_fips, tract_6)
+  ) |> 
+  filter(!is.na(county_fips))
+
+pluto_by_tract <- pluto_clean |> 
+  group_by(GEOID) |> 
+  summarise(
+    total_unitsres   = sum(unitsres, na.rm = TRUE),
+    total_resarea    = sum(resarea, na.rm = TRUE),
+    total_officearea = sum(officearea, na.rm = TRUE),
+    total_comarea    = sum(comarea, na.rm = TRUE),
+    total_bldgarea   = sum(bldgarea, na.rm = TRUE),
+    max_floors       = max(numfloors, na.rm = TRUE),
+    avg_floors       = mean(numfloors[numfloors > 0], na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# 3. Join Tract-level PLUTO metrics with Tract Population & NTA names
+tracts_full <- tracts_with_nta |> 
+  left_join(pluto_by_tract, by = "GEOID")
+
+# Summary GT Table: Replacing the glimpse() function with a nicer gt table to show a glimpse of the data
+NYC_PLUTO |> 
+  mutate(
+    Borough = case_when(
+      borough == "MN" ~ "Manhattan",
+      borough == "BX" ~ "Bronx",
+      borough == "BK" ~ "Brooklyn",
+      borough == "QN" ~ "Queens",
+      borough == "SI" ~ "Staten Island",
+      TRUE ~ "Other"
+    )
+  ) |> 
+  group_by(Borough) |> 
+  summarise(
+    Tax_Lots     = n(),
+    Total_Units  = sum(unitsres, na.rm = TRUE),
+    Res_Area_M   = sum(resarea, na.rm = TRUE) / 1e6,
+    Office_Area_M = sum(officearea, na.rm = TRUE) / 1e6,
+    .groups = "drop"
+  ) |> 
+  arrange(desc(Tax_Lots)) |> 
+  gt() |> 
+  tab_header(
+    title = "NYC PLUTO Tax Lot & Building Footprint Summary by Borough",
+    subtitle = "Aggregated from 858,312 tax lots via NYC OpenData SODA2 API"
+  ) |> 
+  cols_label(
+    Borough       = "Borough",
+    Tax_Lots      = "Tax Lots",
+    Total_Units   = "Residential Units",
+    Res_Area_M    = "Residential Area (M sq. ft.)",
+    Office_Area_M = "Office Area (M sq. ft.)"
+  ) |> 
+  fmt_number(columns = c(Tax_Lots, Total_Units), decimals = 0) |> 
+  fmt_number(columns = c(Res_Area_M, Office_Area_M), decimals = 1)
+
+```
+
+# Data Integration and Initial Exploration
+
+**Task 6. Exploratory Data Analysis**
+
+*Q&A*  
+
+***1. Which NYC census tract has the most office floor area in NYC?*** 
+
+```{r}
+#| label: task6-q1
+#| message: false
+#| warning: false
+
+library(gt)
+
+# Q1: Census tract with the most office floor area
+q1_office <- tracts_full |> 
+  st_drop_geometry() |> 
+  arrange(desc(total_officearea)) |> 
+  slice(1)
+
+
+```
+
+The NYC census tract with the largest office footprint is **`r q1_office$NAME`** (`r q1_office$ntaname`), containing **`r format(q1_office$total_officearea, big.mark = ",")` sq. ft.** of office space.   
+
+
+***2. Which NYC NTA has the most residential units (unitsses in PLUTO)?***
+
+```{r}
+#| label: task6-q2
+#| message: false
+#| warning: false
+
+# Q2: Top 5 NYC NTAs by total residential units
+q2_nta_units <- tracts_full |> 
+  st_drop_geometry() |> 
+  group_by(nta2020, ntaname, boroname) |> 
+  summarise(
+    total_units = sum(total_unitsres, na.rm = TRUE),
+    .groups = "drop"
+  ) |> 
+  slice_max(total_units, n = 5)
+
+q2_nta_units |> 
+  gt() |> 
+  tab_header(
+    title = md("**Top 5 NYC Neighborhoods by Residential Housing Units**"),
+    subtitle = "Aggregated from NYC PLUTO tax lot records"
+  ) |> 
+  cols_label(
+    nta2020     = "NTA Code",
+    ntaname     = "Neighborhood (NTA)",
+    boroname    = "Borough",
+    total_units = "Residential Units"
+  ) |> 
+  fmt_number(columns = total_units, decimals = 0) |> 
+  # Soft teal highlight on the #1 ranked neighborhood row
+  tab_style(
+    style = list(
+      cell_fill(color = "#E6F4F1"),
+      cell_text(weight = "bold", color = "#0F4C5C")
+    ),
+    locations = cells_body(rows = 1)
+  ) |> 
+  # Subtle teal tint on the Residential Units column
+  tab_style(
+    style = list(
+      cell_fill(color = "#F0FDFA"),
+      cell_text(weight = "bold", color = "#0D9488")
+    ),
+    locations = cells_body(columns = total_units, rows = 2:5)
+  ) |> 
+  tab_options(
+    heading.background.color       = "#0D9488",
+    column_labels.background.color = "#CCFBF1",
+    column_labels.font.weight      = "bold",
+    table.border.top.color         = "#0D9488",
+    table.border.bottom.color      = "#0D9488",
+    data_row.padding               = px(7)
+  )
+
+```
+
+As shown in the table above, **`r q2_nta_units$ntaname[1]`** (`r q2_nta_units$boroname[1]`) has the most residential units in NYC with **`r format(q2_nta_units$total_units[1], big.mark = ",")` units**.  
+
+
+***3. Which NYC census tract has the highest population density, measured as population per square foot of residential space? Do your answers change if you measure by population per residential unit?***
+
+```{r}
+#| label: task6-q3
+#| message: false
+#| warning: false
+
+# Filter to residential tracts with meaningful housing stock (> 50 units & > 10,000 sq ft)
+# to avoid distortion from single-building/institutional tracts
+q3_density <- tracts_full |> 
+  st_drop_geometry() |> 
+  filter(total_resarea > 10000, total_unitsres > 50, total_popE > 0) |> 
+  mutate(
+    pop_per_sqft = total_popE / total_resarea,
+    pop_per_unit = total_popE / total_unitsres
+  )
+
+q3_top_sqft <- q3_density |> slice_max(pop_per_sqft, n = 1)
+q3_top_unit <- q3_density |> slice_max(pop_per_unit, n = 1)
+```
+
+Measuring by residential floor area, **`r q3_top_sqft$NAME`** (`r q3_top_sqft$ntaname`) has the highest density at **`r round(q3_top_sqft$pop_per_sqft, 4)` residents per sq. ft.** (roughly `r round(1 / q3_top_sqft$pop_per_sqft)` sq. ft. per person). However, when measuring by residential units, the top tract changes to **`r q3_top_unit$NAME`** (`r q3_top_unit$ntaname`), averaging **`r round(q3_top_unit$pop_per_unit, 2)` residents per unit**.  
+
+
+***4. What 5 metro areas, other than NYC, have the largest share of population that identify with your ancestry of interest?***
+
+```{r}
+#| label: task6-q4
+#| message: false
+#| warning: false
+
+# Q4: Top 5 non-NYC CBSAs by share of Colombian population
+q4_top_cbsa <- CBSA_DATA |> 
+  filter(!str_detect(NAME, "New York-Newark"), total_popE > 50000) |> 
+  mutate(pct_colombian = (colombian_popE / total_popE) * 100) |> 
+  slice_max(pct_colombian, n = 5)
+
+q4_top_cbsa |> 
+  select(NAME, total_popE, colombian_popE, pct_colombian) |> 
+  gt() |> 
+  tab_header(
+    title = md("**Top 5 Non-NYC Metro Areas by Colombian Population Share**"),
+    subtitle = "2024 5-Year ACS (CBSAs with > 50,000 residents)"
+  ) |> 
+  cols_label(
+    NAME           = "Metro Area (CBSA)",
+    total_popE     = "Total Population",
+    colombian_popE = "Colombian Population",
+    pct_colombian  = "Share (%)"
+  ) |> 
+  fmt_number(columns = c(total_popE, colombian_popE), decimals = 0) |> 
+  fmt_number(columns = pct_colombian, decimals = 2) |> 
+  # Soft teal highlight on the #1 ranked metro area row
+  tab_style(
+    style = list(
+      cell_fill(color = "#E6F4F1"),
+      cell_text(weight = "bold", color = "#0F4C5C")
+    ),
+    locations = cells_body(rows = 1)
+  ) |> 
+  # Subtle teal tint on the Share (%) column
+  tab_style(
+    style = list(
+      cell_fill(color = "#F0FDFA"),
+      cell_text(weight = "bold", color = "#0D9488")
+    ),
+    locations = cells_body(columns = pct_colombian, rows = 2:5)
+  ) |> 
+  tab_options(
+    heading.background.color       = "#0D9488",
+    column_labels.background.color = "#CCFBF1",
+    column_labels.font.weight      = "bold",
+    table.border.top.color         = "#0D9488",
+    table.border.bottom.color      = "#0D9488",
+    data_row.padding               = px(7)
+  )
+
+```
+
+As shown in the table above, the Miami-Fort Lauderdale-West Palm Beach, (FL); Orlando-Kissimmee-Sanford, (FL); Bridgeport-Stamford-Danbury, (CT); Trenton-Princeton, (NJ); and, Naples-Marco Island, (FL) are the five metro areas, other than NYC, where Colombian-Americans have the largest share of population.  
+
+
+***5. At a not-too-granular level, describe the distribution of ancestries in a large non-NYC city of your choosing from the previous question.***
+
+```{r}
+#| label: task6-q5
+#| message: false
+#| warning: false
+
+get_miami_ancestry <- function() {
+  cache_file <- "data/mp03/miami_hispanic_origins_2024.csv"
+  if (!file_exists(cache_file)) {
+    miami_raw <- get_acs(
+      geography = "cbsa",
+      variables = c(
+        Total_Pop   = "B01003_001",
+        Cuban       = "B03001_006",
+        Colombian   = "B03001_016",
+        Mexican     = "B03001_004",
+        PuertoRican = "B03001_005",
+        Venezuelan  = "B03001_020",
+        Nicaraguan  = "B03001_012",
+        Dominican   = "B03001_007"
+      ),
+      year = 2024,
+      survey = "acs5"
+    ) |> 
+      filter(GEOID == "33100")
+    write_csv(miami_raw, cache_file)
+  }
+  read_csv(cache_file, show_col_types = FALSE)
+}
+
+q5_miami <- get_miami_ancestry()
+miami_total <- q5_miami |> filter(variable == "Total_Pop") |> pull(estimate)
+
+q5_miami |> 
+  filter(variable != "Total_Pop") |> 
+  mutate(pct_of_metro = (estimate / miami_total) * 100) |> 
+  arrange(desc(estimate)) |> 
+  select(variable, estimate, pct_of_metro) |> 
+  gt() |> 
+  tab_header(
+    title = md("**Major Hispanic/Latino Origin Groups in Miami-Fort Lauderdale-West Palm Beach, FL**"),
+    subtitle = "2024 5-Year ACS"
+  ) |> 
+  cols_label(
+    variable     = "Origin Group",
+    estimate     = "Population",
+    pct_of_metro = "Share of Total Metro (%)"
+  ) |> 
+  fmt_number(columns = estimate, decimals = 0) |> 
+  fmt_number(columns = pct_of_metro, decimals = 2) |> 
+  # Highlight the Colombian row in soft pink
+  tab_style(
+    style = list(
+      cell_fill(color = "#FCE7F3"),
+      cell_text(weight = "bold", color = "#9D174D")
+    ),
+    locations = cells_body(rows = variable == "Colombian")
+  ) |> 
+  # Subtle pink tint on the Share (%) column for remaining rows
+  tab_style(
+    style = list(
+      cell_fill(color = "#FDF2F8"),
+      cell_text(weight = "bold", color = "#DB2777")
+    ),
+    locations = cells_body(columns = pct_of_metro, rows = variable != "Colombian")
+  ) |> 
+  tab_options(
+    heading.background.color       = "#DB2777",
+    column_labels.background.color = "#FCE7F3",
+    column_labels.font.weight      = "bold",
+    table.border.top.color         = "#DB2777",
+    table.border.bottom.color      = "#DB2777",
+    data_row.padding               = px(7)
+  )
+
+
+```
+In the Miami-Fort Lauderdale-West Palm Beach metropolitan area, Colombian-Americans are the second largest Hispanic origin group after Cubans, accounting for **`r round((q5_miami |> filter(variable == "Colombian") |> pull(estimate) / miami_total) * 100, 2)`%** of the total metro population.
+ 
+
+***6. As a percentage of all US residents who identify with your ancestry of interest, how many live in NY and how many live in other major metro areas?***
+
+```{r}
+#| label: task6-q6
+#| message: false
+#| warning: false
+
+get_us_ny_colombian <- function() {
+  cache_file <- "data/mp03/us_ny_colombian_2024.csv"
+  if (!file_exists(cache_file)) {
+    us_df <- get_acs(geography = "us", variables = c(total = "B01003_001", colombian = "B03001_016"), year = 2024, survey = "acs5", output = "wide")
+    ny_df <- get_acs(geography = "state", state = "NY", variables = c(total = "B01003_001", colombian = "B03001_016"), year = 2024, survey = "acs5", output = "wide")
+    combined <- bind_rows(us_df, ny_df)
+    write_csv(combined, cache_file)
+  }
+  read_csv(cache_file, show_col_types = FALSE)
+}
+
+q6_us_ny <- get_us_ny_colombian() |> 
+  mutate(pct_colombian = (colombianE / totalE) * 100)
+
+q6_us_ny |> 
+  select(NAME, totalE, colombianE, pct_colombian) |> 
+  gt() |> 
+  tab_header(
+    title = md("**Colombian-American Population Share: New York State vs. United States**"),
+    subtitle = "2024 5-Year American Community Survey"
+  ) |> 
+  cols_label(
+    NAME          = "Geography",
+    totalE        = "Total Population",
+    colombianE    = "Colombian Population",
+    pct_colombian = "Share (%)"
+  ) |> 
+  fmt_number(columns = c(totalE, colombianE), decimals = 0) |> 
+  fmt_number(columns = pct_colombian, decimals = 2) |> 
+  # Highlight the New York row in soft olive-green
+  tab_style(
+    style = list(
+      cell_fill(color = "#ECFCCB"),
+      cell_text(weight = "bold", color = "#3F6212")
+    ),
+    locations = cells_body(rows = NAME == "New York")
+  ) |> 
+  # Subtle olive tint on the Share (%) column for the United States row
+  tab_style(
+    style = list(
+      cell_fill(color = "#F7FEE7"),
+      cell_text(weight = "bold", color = "#65A30D")
+    ),
+    locations = cells_body(columns = pct_colombian, rows = NAME != "New York")
+  ) |> 
+  tab_options(
+    heading.background.color       = "#65A30D",
+    column_labels.background.color = "#ECFCCB",
+    column_labels.font.weight      = "bold",
+    table.border.top.color         = "#65A30D",
+    table.border.bottom.color      = "#65A30D",
+    data_row.padding               = px(7)
+  )
+
+```
+
+Nationally, Colombian-Americans represent **`r round(q6_us_ny$pct_colombian[1], 2)`%** of the total U.S. population, whereas in New York State they account for **`r round(q6_us_ny$pct_colombian[2], 2)`%**, more than double the national rate.  
+
+
+***7.  Do we observe a roughly linear relationship between population and housing (units or area) across NYC tracts or is the relationship more complex?***
+
+```{r}
+#| label: task6-q7
+#| message: false
+#| warning: false
+
+# Q7: Non-spatial plot of Tract Population vs. Residential Housing Units
+q7_plot <- tracts_full |> 
+  st_drop_geometry() |> 
+  filter(!is.na(total_unitsres), total_unitsres > 0, total_popE > 0) |> 
+  ggplot(aes(x = total_unitsres, y = total_popE, color = boroname)) +
+  geom_point(alpha = 0.45, size = 1.8) +
+  geom_smooth(method = "lm", se = FALSE, color = "black", linetype = "dashed") +
+  scale_x_continuous(labels = scales::comma) +
+  scale_y_continuous(labels = scales::comma) +
+  labs(
+    title = "NYC Census Tract Population vs. Residential Housing Units",
+    subtitle = "2024 5-Year ACS & NYC PLUTO Tax Lot Records",
+    x = "Residential Housing Units",
+    y = "Total Tract Population",
+    color = "Borough"
+  ) +
+  theme_minimal()
+
+q7_plot
+
+
+```
+Our scatterplot shows a strong, roughly linear positive relationship between residential housing units and total population across NYC census tracts, meaning that while housing unit counts increase, total tract population grows proportionally. However, we can also see that there is some minor spread among all boroughs.  
+
+
+***8. What are the NTAs with highest buildings? (You can use PLUTO’s numfloors variable as a measure of height. You don’t need to get actual physical measurements.)***
+
+```{r}
+#| label: task6-q8
+#| message: false
+#| warning: false
+
+# Q8: Top 5 NYC NTAs with the tallest average building height (in floors)
+q8_tallest_nta <- tracts_full |> 
+  st_drop_geometry() |> 
+  filter(!is.nan(avg_floors), is.finite(max_floors)) |> 
+  group_by(nta2020, ntaname, boroname) |> 
+  summarise(
+    avg_bldg_floors = mean(avg_floors, na.rm = TRUE),
+    max_bldg_floors = max(max_floors, na.rm = TRUE),
+    .groups = "drop"
+  ) |> 
+  slice_max(avg_bldg_floors, n = 5)
+
+q8_tallest_nta |> 
+  select(ntaname, boroname, avg_bldg_floors, max_bldg_floors) |> 
+  gt() |> 
+  tab_header(
+    title = md("**Top 5 NYC Neighborhoods by Average Building Height**"),
+    subtitle = "Measured in floors from NYC PLUTO tax lot records"
+  ) |> 
+  cols_label(
+    ntaname         = "Neighborhood (NTA)",
+    boroname        = "Borough",
+    avg_bldg_floors = "Average Floors",
+    max_bldg_floors = "Tallest Building (Floors)"
+  ) |> 
+  fmt_number(columns = avg_bldg_floors, decimals = 1) |> 
+  fmt_number(columns = max_bldg_floors, decimals = 0) |> 
+  # Soft teal highlight on the #1 ranked neighborhood row
+  tab_style(
+    style = list(
+      cell_fill(color = "#E6F4F1"),
+      cell_text(weight = "bold", color = "#0F4C5C")
+    ),
+    locations = cells_body(rows = 1)
+  ) |> 
+  # Subtle teal tint on the Average Floors column for remaining rows
+  tab_style(
+    style = list(
+      cell_fill(color = "#F0FDFA"),
+      cell_text(weight = "bold", color = "#0D9488")
+    ),
+    locations = cells_body(columns = avg_bldg_floors, rows = 2:5)
+  ) |> 
+  tab_options(
+    heading.background.color       = "#0D9488",
+    column_labels.background.color = "#CCFBF1",
+    column_labels.font.weight      = "bold",
+    table.border.top.color         = "#0D9488",
+    table.border.bottom.color      = "#0D9488",
+    data_row.padding               = px(7)
+  )
+
+```
+**`r q8_tallest_nta$ntaname[1]`** (`r q8_tallest_nta$boroname[1]`) ranks first in New York City with an average building height of **`r round(q8_tallest_nta$avg_bldg_floors[1], 1)` floors**.
+This metric measures the average height across every building in a neighborhood rather than single famous skyscrapers; for instance, planned high-density residential complexes with uniformly tall apartment towers rank higher than areas like Midtown Manhattan, where iconic tall buildings such as the Empire State Building are offset by hundreds of shorter commercial buildings.  
+
+
+***9. Visualize how population density varies across NYC?***
+
+```{r}
+#| label: task6-q9
+#| message: false
+#| warning: false
+
+# Q9: Spatial choropleth map of NYC population density (residents per sq. km)
+NYC_TRACTS_DENSITY <- NYC_TRACTS |> 
+  mutate(
+    area_sq_km = as.numeric(st_area(geom)) / 1e6,
+    pop_density_sqkm = total_popE / area_sq_km
+  )
+
+q9_map <- ggplot(NYC_TRACTS_DENSITY) +
+  geom_sf(aes(fill = pop_density_sqkm), color = NA) +
+  scale_fill_distiller(
+    palette = "YlGnBu",
+    direction = 1,
+    trans = "sqrt",
+    labels = scales::comma,
+    name = "Residents / sq. km"
+  ) +
+  labs(
+    title = "Population Density Across New York City Census Tracts",
+    subtitle = "2024 5-Year ACS (Square-root color scale)",
+    caption = "Source: U.S. Census Bureau ACS"
+  ) +
+  theme_void()
+
+q9_map
+```
+Population density peaks in the dark blue corridors of Manhattan (especially the Upper East Side, Lower East Side, and Washington Heights), the South Bronx, and northwestern Brooklyn and Queens, while declining to pale yellow across lower-density residential areas in Staten Island, east of Queens, and south Brooklyn.  
+
+
+***10. How many New Yorkers live in areas that could be described as ‘primarily commercial’? (This one is particularly open-ended.)***
+
+```{r}
+#| label: task6-q10
+#| message: false
+#| warning: false
+
+# Compare resident counts across three clear commercial-share thresholds
+q10_thresholds <- tibble(
+  Threshold = c(
+    "Majority Commercial (>50% Commercial Area)",
+    "Heavily Commercial (>75% Commercial Area)",
+    "Almost Exclusively Commercial (>90% Commercial Area)"
+  ),
+  Cutoff = c(0.50, 0.75, 0.90)
+) |> 
+  rowwise() |> 
+  mutate(
+    Tracts = sum(
+      (tracts_full$total_comarea / tracts_full$total_bldgarea) > Cutoff,
+      na.rm = TRUE
+    ),
+    Residents = sum(
+      tracts_full$total_popE[(tracts_full$total_comarea / tracts_full$total_bldgarea) > Cutoff],
+      na.rm = TRUE
+    )
+  ) |> 
+  ungroup()
+
+q10_thresholds |> 
+  select(Threshold, Tracts, Residents) |> 
+  gt() |> 
+  tab_header(
+    title = md("**NYC Residents Living in Primarily Commercial Census Tracts**"),
+    subtitle = "Sensitivity check across commercial-to-total floor area thresholds"
+  ) |> 
+  cols_label(
+    Threshold = "Definition of Primarily Commercial",
+    Tracts    = "Number of Tracts",
+    Residents = "Total Residents"
+  ) |> 
+  fmt_number(columns = c(Tracts, Residents), decimals = 0) |> 
+  
+  # Highlight the primary >50% threshold row in soft pink
+  tab_style(
+    style = list(
+      cell_fill(color = "#FCE7F3"),
+      cell_text(weight = "bold", color = "#9D174D")
+    ),
+    locations = cells_body(rows = 1)
+  ) |> 
+  # Subtle pink tint on the Total Residents column for remaining rows
+  tab_style(
+    style = list(
+      cell_fill(color = "#FDF2F8"),
+      cell_text(weight = "bold", color = "#DB2777")
+    ),
+    locations = cells_body(columns = Residents, rows = 2:3)
+  ) |> 
+  tab_options(
+    heading.background.color       = "#DB2777",
+    column_labels.background.color = "#FCE7F3",
+    column_labels.font.weight      = "bold",
+    table.border.top.color         = "#DB2777",
+    table.border.bottom.color      = "#DB2777",
+    data_row.padding               = px(7)
+  )
+
+```
+Defining a "primarily commercial" tract as one where commercial floor area accounts for **more than 50% of total building floor area**, **`r format(q10_thresholds$Residents[1], big.mark = ",")` New Yorkers** live across **`r q10_thresholds$Tracts[1]` primarily commercial tracts**. As shown in the sensitivity table above, tightening the definition to >75% commercial floor area narrows the count to **`r format(q10_thresholds$Residents[2], big.mark = ",")` residents**, reflecting how NYC's commercial hubs (like Midtown Manhattan and Downtown Brooklyn) blend retail and office towers with residential tall-buildings.
+
+
+---
+
+```{r}
+#| label:  task7-story-maps
+#| include: false
+
+
+# MAP 1: NYC Colombian Enclaves (Built silently in memory)
+
+task7_nyc_map <- ggplot(NYC_NTA_POP) +
+  geom_sf(aes(fill = pct_colombian), color = "white", linewidth = 0.15) +
+  scale_fill_distiller(
+    palette = "YlGnBu",
+    direction = 1,
+    trans = "sqrt",
+    labels = function(x) paste0(round(x, 1), "%"),
+    name = "Colombian Share"
+  ) +
+  labs(
+    title = "Colombian-American Neighborhoods Across New York City",
+    subtitle = "Jackson Heights, Corona, and Elmhurst anchor the city's cultural heartland",
+    caption = "Source: 2024 5-Year American Community Survey & NYC Department of City Planning"
+  ) +
+  theme_void()
+
+
+# MAP 2: National Metro Hubs (Built silently in memory)
+
+get_cbsa_shapes <- function() {
+  cache_file <- "data/mp03/cbsa_shapes_2024.gpkg"
+  if (!file_exists(cache_file)) {
+    cbsa_geo <- get_acs(
+      geography = "cbsa",
+      variables = "B01003_001",
+      year = 2024,
+      survey = "acs5",
+      geometry = TRUE,
+      resolution = "20m"
+    ) |> 
+      select(GEOID, geometry)
+    write_sf(cbsa_geo, cache_file)
+  }
+  read_sf(cache_file)
+}
+
+CBSA_SHAPES <- get_cbsa_shapes()
+
+top10_us_cbsa <- CBSA_DATA |> 
+  mutate(pct_colombian = (colombian_popE / total_popE) * 100) |> 
+  slice_max(colombian_popE, n = 10) |> 
+  mutate(
+    short_metro = str_extract(NAME, "^[^,-]+"),
+    GEOID = as.character(GEOID)
+  )
+
+cbsa_map_data <- CBSA_SHAPES |> 
+  mutate(GEOID = as.character(GEOID)) |> 
+  inner_join(top10_us_cbsa, by = "GEOID") |> 
+  filter(!str_detect(NAME, ", AK|, HI|, PR"))
+
+us_states_bg <- tigris::states(cb = TRUE, resolution = "20m", progress_bar = FALSE) |> 
+  filter(!STUSPS %in% c("AK", "HI", "PR", "VI", "GU", "MP", "AS"))
+
+task7_us_map <- ggplot() +
+  geom_sf(data = us_states_bg, fill = "#F3F4F6", color = "white", linewidth = 0.3) +
+  geom_sf(data = cbsa_map_data, aes(fill = colombian_popE), color = "#1E3A8A", linewidth = 0.4) +
+  scale_fill_distiller(
+    palette = "YlGnBu",
+    direction = 1,
+    labels = scales::comma,
+    name = "Colombian Pop."
+  ) +
+  labs(
+    title = "America's Top Colombian-American Metropolitan Hubs",
+    subtitle = "Anchored by the New York Tri-State area and South Florida's coastal corridors",
+    caption = "Source: 2024 5-Year American Community Survey (Top 10 U.S. CBSAs)"
+  ) +
+  theme_void()
+```
+
+---
+
+
+# Extra Credit Opportunity # 01. Interactive Graphics
+
+```{r}
+#| label: extra-credit-1-ggiraph
+#| message: false
+#| warning: false
+
+library(ggiraph)
+library(patchwork)
+
+# -------------------------------------------------------------------------
+# POINT 1: Interactive Non-Spatial Plot (Population vs. Residential Units)
+# -------------------------------------------------------------------------
+ec1_scatter <- tracts_full |> 
+  st_drop_geometry() |> 
+  filter(!is.na(total_unitsres), total_unitsres > 0, total_popE > 0) |> 
+  mutate(
+    tooltip_text = paste0(
+      "<b>", ntaname, "</b> (", boroname, ")<br>",
+      "Tract: ", NAME, "<br>",
+      "Population: ", scales::comma(total_popE), "<br>",
+      "Housing Units: ", scales::comma(total_unitsres)
+    )
+  ) |> 
+  ggplot(aes(x = total_unitsres, y = total_popE, color = boroname)) +
+  geom_point_interactive(
+    aes(tooltip = tooltip_text, data_id = GEOID),
+    alpha = 0.55, size = 2
+  ) +
+  geom_smooth(method = "lm", se = FALSE, color = "black", linetype = "dashed") +
+  scale_x_continuous(labels = scales::comma) +
+  scale_y_continuous(labels = scales::comma) +
+  labs(
+    title = "Interactive: NYC Tract Population vs. Housing Units",
+    subtitle = "Hover over any census tract to inspect housing and population counts",
+    x = "Residential Housing Units",
+    y = "Total Tract Population",
+    color = "Borough"
+  ) +
+  theme_minimal()
+
+girafe(ggobj = ec1_scatter, options = list(opts_hover(css = "fill:black;r:4pt;")))
+
+# -------------------------------------------------------------------------
+# POINT 2: Interactive Spatial Map (NYC Population Density)
+# -------------------------------------------------------------------------
+ec1_map <- NYC_TRACTS_DENSITY |> 
+  mutate(
+    tooltip_text = paste0(
+      "<b>", NAME, "</b><br>",
+      "Population: ", scales::comma(total_popE), "<br>",
+      "Density: ", scales::comma(round(pop_density_sqkm)), " / sq. km"
+    )
+  ) |> 
+  ggplot() +
+  geom_sf_interactive(
+    aes(fill = pop_density_sqkm, tooltip = tooltip_text, data_id = GEOID),
+    color = NA
+  ) +
+  scale_fill_distiller(
+    palette = "YlGnBu",
+    direction = 1,
+    trans = "sqrt",
+    labels = scales::comma,
+    name = "Residents / sq. km"
+  ) +
+  labs(
+    title = "Interactive: Population Density Across NYC Census Tracts",
+    subtitle = "Hover over any census tract for exact density metrics"
+  ) +
+  theme_void()
+
+girafe(ggobj = ec1_map, options = list(opts_hover(css = "stroke:black;stroke-width:1.5px;")))
+
+# -------------------------------------------------------------------------
+# POINT 3: Linked Multi-Panel Graphic (Top Colombian NTAs + NYC Map)
+# -------------------------------------------------------------------------
+top10_colombian_ntas <- NYC_NTA_POP |> 
+  st_drop_geometry() |> 
+  slice_max(nta_colombian_pop, n = 10)
+
+p_bar <- top10_colombian_ntas |> 
+  mutate(
+    short_name = str_trunc(ntaname, 28),
+    tooltip_text = paste0(
+      "<b>", ntaname, "</b> (", boroname, ")<br>",
+      "Colombian Pop: ", scales::comma(nta_colombian_pop), "<br>",
+      "Share: ", round(pct_colombian, 1), "%"
+    )
+  ) |> 
+  ggplot(aes(x = reorder(short_name, nta_colombian_pop), y = nta_colombian_pop)) +
+  geom_col_interactive(
+    aes(tooltip = tooltip_text, data_id = nta2020),
+    fill = "#0D9488"
+  ) +
+  coord_flip() +
+  scale_y_continuous(labels = scales::comma) +
+  labs(
+    title = "Top 10 NYC Colombian Enclaves",
+    x = NULL,
+    y = "Colombian Population"
+  ) +
+  theme_minimal(base_size = 10)
+
+p_linked_map <- NYC_NTA_POP |> 
+  mutate(
+    tooltip_text = paste0(
+      "<b>", ntaname, "</b> (", boroname, ")<br>",
+      "Colombian Pop: ", scales::comma(nta_colombian_pop), "<br>",
+      "Share: ", round(pct_colombian, 1), "%"
+    )
+  ) |> 
+  ggplot() +
+  geom_sf_interactive(
+    aes(fill = nta_colombian_pop, tooltip = tooltip_text, data_id = nta2020),
+    color = "white", linewidth = 0.1
+  ) +
+  scale_fill_distiller(
+    palette = "YlGnBu",
+    direction = 1,
+    trans = "sqrt",
+    labels = scales::comma,
+    name = "Colombian Pop"
+  ) +
+  labs(title = "NYC Neighborhood Distribution") +
+  theme_void(base_size = 10)
+
+combined_linked <- (p_bar + p_linked_map) +
+  plot_annotation(
+    title = "Linked View: Colombian-American Concentration Across NYC Neighborhoods",
+    subtitle = "Hover over a bar on the left to highlight that neighborhood on the map"
+  )
+
+girafe(
+  ggobj = combined_linked,
+  width_svg = 10,
+  height_svg = 5,
+  options = list(
+    opts_hover(css = "fill:#F59E0B;stroke:black;stroke-width:1.5px;"),
+    opts_hover_inv(css = "opacity:0.45;")
+  )
+)
+```
+
+# Extra Credit Opportunity #02: Additional Census Tables (Income-Rent)
+
+```{r}
+#| label: extra-credit-2-income-rent
+#| message: false
+#| warning: false
+
+get_nyc_econ_data <- function() {
+  cache_file <- "data/mp03/nyc_tracts_econ_2024.csv"
+  
+  if (!file_exists(cache_file)) {
+    nyc_counties <- c("005", "047", "061", "081", "085")
+    econ_raw <- get_acs(
+      geography = "tract",
+      state = "NY",
+      county = nyc_counties,
+      variables = c(
+        med_income = "B19013_001",
+        med_rent   = "B25064_001"
+      ),
+      year = 2024,
+      survey = "acs5",
+      output = "wide"
+    )
+    write_csv(econ_raw, cache_file)
+  }
+  
+  read_csv(cache_file, col_types = cols(GEOID = col_character()))
+
+}
+
+NYC_ECON <- get_nyc_econ_data()
+
+# Join economic metrics to our NYC tracts & compare Colombian hubs (>10% share) vs. Rest of NYC
+econ_comparison <- tracts_full |> 
+  st_drop_geometry() |> 
+  left_join(NYC_ECON |> select(GEOID, med_incomeE, med_rentE), by = "GEOID") |> 
+  filter(total_popE > 100) |> 
+  mutate(
+    colombian_share = (colombian_popE / total_popE) * 100,
+    enclave_group = if_else(
+      colombian_share >= 10,
+      "Major Colombian Enclaves (>=10% Share)",
+      "Rest of NYC Tracts (<10% Share)"
+    )
+  )
+
+ec2_summary <- econ_comparison |> 
+  group_by(enclave_group) |> 
+  summarise(
+    tract_count       = n(),
+    avg_med_income    = median(med_incomeE, na.rm = TRUE),
+    avg_med_rent      = median(med_rentE, na.rm = TRUE),
+    rent_to_inc_ratio = (avg_med_rent * 12 / avg_med_income) * 100,
+    .groups = "drop"
+  )
+
+ec2_summary |> 
+  gt() |> 
+  tab_header(
+    title = md("**Economic Profile: NYC Colombian Enclaves vs. Citywide Baseline**"),
+    subtitle = "Median Household Income (B19013) & Median Gross Rent (B25064), 2024 5-Year ACS"
+  ) |> 
+  cols_label(
+    enclave_group     = "Neighborhood Category",
+    tract_count       = "Census Tracts",
+    avg_med_income    = "Median Household Income",
+    avg_med_rent      = "Median Monthly Rent",
+    rent_to_inc_ratio = "Annual Rent-to-Income (%)"
+  ) |> 
+  fmt_currency(columns = c(avg_med_income, avg_med_rent), decimals = 0) |> 
+  fmt_number(columns = rent_to_inc_ratio, decimals = 1) |> 
+  # Highlight the Colombian Enclaves row in soft teal
+  tab_style(
+    style = list(
+      cell_fill(color = "#E6F4F1"),
+      cell_text(weight = "bold", color = "#0F4C5C")
+    ),
+    locations = cells_body(
+      rows = enclave_group == "Major Colombian Enclaves (>=10% Share)"
+    )
+  ) |> 
+  # Highlight the Rent-to-Income column in warm amber/gold
+  tab_style(
+    style = list(
+      cell_fill(color = "#FEF3C7"),
+      cell_text(weight = "bold", color = "#92400E")
+    ),
+    locations = cells_body(
+      columns = rent_to_inc_ratio
+    )
+  ) |> 
+  # Style the header and column labels in deep teal
+  tab_options(
+    heading.background.color = "#0D9488",
+    column_labels.background.color = "#F0FDFA",
+    column_labels.font.weight = "bold",
+    table.border.top.color = "#0D9488",
+    table.border.bottom.color = "#0D9488",
+    data_row.padding = px(8)
+  )
+
+```
+
+---
+
+### Press Release
+
+---
+
+
+# Welcomed by the New Colossus: An Atlas of Colombian Communities in the United States
+
+Have you met the Colombian-Americans in the US? Stepping off the elevated 7 train at 74th Street–Broadway in Jackson Heights, the rhythm of New York City immediately shifts to the aroma of freshly baked *pandebono*, burning *arepas de choclo*, and the rhythm of Colombian Spanish. Today, Colombian-Americans represent **`r round(q6_us_ny$pct_colombian[q6_us_ny$NAME == "New York"], 2)`%** of New York State’s population, more than double their **`r round(q6_us_ny$pct_colombian[q6_us_ny$NAME == "United States"], 2)`%** share across the United States as a whole.
+
+
+### Waves of Migration and Neighborhood Roots
+While small communities of Colombian merchants, students, and professionals settled in Manhattan and Brooklyn during the early twentieth century, a large migration wave was accelerated during the 1960s and 1970s following the 1965 Immigration and Nationality Act. In the late 1990s, a new surge of immigration was the result of the economic and political turbulence of that time. However, Manhattan wasn't affordable for many, specially for housing; therefore, newcomers started looking at central Queens which later became the undisputed capital of Colombian New York.
+
+Today, **`r NYC_NTA_POP |> st_drop_geometry() |> slice_max(nta_colombian_pop, n = 1) |> pull(ntaname)`** leads all New York City neighborhoods with **`r format(NYC_NTA_POP |> st_drop_geometry() |> slice_max(nta_colombian_pop, n = 1) |> pull(nta_colombian_pop), big.mark = ",")` Colombian residents** (**`r round(NYC_NTA_POP |> st_drop_geometry() |> slice_max(nta_colombian_pop, n = 1) |> pull(pct_colombian), 1)`%** of the neighborhood), followed very closely by neighboring **Corona** and **Elmhurst**. Along Northern Boulevard and Roosevelt Avenue, family-owned bakeries, travel agencies, *salsotecas*, and soccer fan clubs are crucial for the daily civic life.
+
+In the map below, we can see Colombian-American neighborhoods across NYC, and clearly Queens still takes the lead of embracing this population. 
+```{r}
+#| echo: false
+task7_nyc_map
+```
+### Economic Footprint and Housing Realities
+Across the **`r ec2_summary$tract_count[ec2_summary$enclave_group == "Major Colombian Enclaves (>=10% Share)"]` NYC census tracts** where Colombian-Americans make up at least 10% of the population, households earn a median income of **`r scales::dollar(ec2_summary$avg_med_income[ec2_summary$enclave_group == "Major Colombian Enclaves (>=10% Share)"])`** while paying a median monthly rent of **`r scales::dollar(ec2_summary$avg_med_rent[ec2_summary$enclave_group == "Major Colombian Enclaves (>=10% Share)"])`**. That translates to a **`r round(ec2_summary$rent_to_inc_ratio[ec2_summary$enclave_group == "Major Colombian Enclaves (>=10% Share)"], 1)`%** annual rent-to-income ratio, slightly higher than the **`r round(ec2_summary$rent_to_inc_ratio[ec2_summary$enclave_group == "Rest of NYC Tracts (<10% Share)"], 1)`%** citywide baseline, reflecting the strong demand for transit-accessible apartments in Queens' vibrant immigrant spaces.
+
+### Beyond the Five Boroughs: The National Footprint
+While the New York–Newark metro area remains a historic gateway, Florida has emerged as the nation's largest concentration hub. Led by the **Miami–Fort Lauderdale–West Palm Beach** metropolitan area (where Colombian-Americans comprise **`r round(q4_top_cbsa$pct_colombian[1], 2)`%** of all residents) and strengthened by a significant increase of communities in Orlando and Tampa. 
+```{r}
+#| echo: false
+task7_us_map
+```
+The Colombian-American population is an extension of not only people, it represents history, traditions, and, above all, dreams of families looking for a better life in the United States. Colombian-Americans welcome and embrace other cultures, you feel it as soon as you try a freshly baked *pandebono* or a very hot *arepa* from a family-owned local bakery in Queens. 
+
+Carolina Lenes Arreola                    
+Journalist
+
+
+# AI Usage Statement 
+
+::: {.callout-note title="AI Usage Statement" collapse="true"}
+I used an AI assistant to help structure data acquisition functions for the U.S. Census API (`tidycensus`) and the paginated NYC OpenData PLUTO API (`httr2`), troubleshoot spatial coordinate reference system alignments (`sf`), and format interactive `ggiraph` visualizations. All code was executed, verified, and validated directly by me in RStudio against official 2024 ACS and NYC Planning datasets, as well as the writing and structure design.
+:::
