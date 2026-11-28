@@ -25,7 +25,7 @@
     "href": "mp03.html",
     "title": "Mini-Project #03: Where My People At?",
     "section": "",
-    "text": "In this project we will use the American Community Survey (ACS) conducted by the US Census Bureau and the the NYC’s primary database of buildings (PLUTO) to explore patterns of population density within the United States. Specifically, we will identify where Colombian-Americans live in NYC and where they have concentrated in the broader USA."
+    "text": "In this project we will use the American Community Survey (ACS) conducted by the US Census Bureau and the NYC’s primary database of buildings (PLUTO) to explore patterns of population density within the United States. Specifically, we will identify where Colombian-Americans live in NYC and where they have concentrated in the broader USA."
   },
   {
     "objectID": "mp04.html",
@@ -186,7 +186,7 @@
     "href": "mp03.html#aggregating-tract-data-to-ntas",
     "title": "Mini-Project #03: Where My People At?",
     "section": "Aggregating Tract Data to NTAs",
-    "text": "Aggregating Tract Data to NTAs\nTask 4. Aggregate Tract Data to the NTA Level\nAfter getting our NYC’s NTA map, we aggregate our population from tract to neighborhood level.\n\n\n\n\n\n\n\n\nTop 5 NYC Neighborhoods (NTAs) by Colombian-American Population\n\n\nSpatially aggregated from 2024 ACS-5 Tracts\n\n\nntaname\nboroname\nnta_total_pop\nnta_colombian_pop\npct_colombian\n\n\n\n\nJackson Heights\nQueens\n93975\n26346\n28.03512\n\n\nCorona\nQueens\n67341\n19416\n28.83236\n\n\nElmhurst\nQueens\n100015\n19320\n19.31710\n\n\nNorth Corona\nQueens\n38521\n14785\n38.38166\n\n\nRidgewood\nQueens\n66747\n12027\n18.01879"
+    "text": "Aggregating Tract Data to NTAs\nTask 4. Aggregate Tract Data to the NTA Level\nAfter getting our NYC’s NTA map, we aggregate our population from tract to neighborhood level.\n\n\n\n\n\n\n\n\nTop 5 NYC Neighborhoods (NTAs) by Colombian-American Population\n\n\nSpatially aggregated from 2024 5-Year ACS Tracts\n\n\nNeighborhood (NTA)\nBorough\nTotal Population\nColombian Population\nShare (%)\n\n\n\n\nJackson Heights\nQueens\n93,975\n26,346\n28.04\n\n\nCorona\nQueens\n67,341\n19,416\n28.83\n\n\nElmhurst\nQueens\n100,015\n19,320\n19.32\n\n\nNorth Corona\nQueens\n38,521\n14,785\n38.38\n\n\nRidgewood\nQueens\n66,747\n12,027\n18.02"
   },
   {
     "objectID": "mp03.html#nyc-pluto--api-usage",

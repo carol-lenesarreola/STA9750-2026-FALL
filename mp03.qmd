@@ -10,7 +10,7 @@ format:
 ---
 
 
-In this project we will use the American Community Survey (ACS) conducted by the US Census Bureau and the the NYC's primary database of buildings (PLUTO) to explore patterns of population density within the United States. Specifically, we will identify where Colombian-Americans live in NYC and where they have concentrated in the broader USA.
+In this project we will use the American Community Survey (ACS) conducted by the US Census Bureau and the NYC's primary database of buildings (PLUTO) to explore patterns of population density within the United States. Specifically, we will identify where Colombian-Americans live in NYC and where they have concentrated in the broader USA.
 
 
 # Data Acquisition 
@@ -116,6 +116,7 @@ get_nyc_tracts_colombian <- function() {
 }
 
 NYC_TRACTS <- get_nyc_tracts_colombian()
+
 NYC_TRACTS |> 
   st_drop_geometry() |> 
   mutate(
@@ -129,8 +130,8 @@ NYC_TRACTS |>
   ) |> 
   group_by(Borough) |> 
   summarise(
-    Tracts = n(),
-    Total_Pop = sum(total_popE, na.rm = TRUE),
+    Tracts        = n(),
+    Total_Pop     = sum(total_popE, na.rm = TRUE),
     Colombian_Pop = sum(colombian_popE, na.rm = TRUE),
     .groups = "drop"
   ) |> 
@@ -138,9 +139,19 @@ NYC_TRACTS |>
   arrange(desc(Colombian_Pop)) |> 
   gt() |> 
   tab_header(
-    title = "Colombian-American Population Across New York City Boroughs",
+    title = md("**Colombian-American Population Across New York City Boroughs**"),
     subtitle = "Aggregated from 2024 5-Year ACS Census Tracts"
-  )
+  ) |> 
+  cols_label(
+    Borough       = "Borough",
+    Tracts        = "Census Tracts",
+    Total_Pop     = "Total Population",
+    Colombian_Pop = "Colombian Population",
+    Share         = "Share (%)"
+  ) |> 
+  fmt_number(columns = c(Tracts, Total_Pop, Colombian_Pop), decimals = 0) |> 
+  fmt_number(columns = Share, decimals = 2)
+
 
 ```
 ## NYC Neighborhoods- File Download
@@ -261,9 +272,19 @@ NYC_NTA_POP |>
   select(ntaname, boroname, nta_total_pop, nta_colombian_pop, pct_colombian) |> 
   gt() |> 
   tab_header(
-    title = "Top 5 NYC Neighborhoods (NTAs) by Colombian-American Population",
-    subtitle = "Spatially aggregated from 2024 ACS-5 Tracts"
-  )
+    title = md("**Top 5 NYC Neighborhoods (NTAs) by Colombian-American Population**"),
+    subtitle = "Spatially aggregated from 2024 5-Year ACS Tracts"
+  ) |> 
+  cols_label(
+    ntaname           = "Neighborhood (NTA)",
+    boroname          = "Borough",
+    nta_total_pop     = "Total Population",
+    nta_colombian_pop = "Colombian Population",
+    pct_colombian     = "Share (%)"
+  ) |> 
+  fmt_number(columns = c(nta_total_pop, nta_colombian_pop), decimals = 0) |> 
+  fmt_number(columns = pct_colombian, decimals = 2)
+
 
 ```
 
@@ -430,7 +451,7 @@ q1_office <- tracts_full |>
 The NYC census tract with the largest office footprint is **`r q1_office$NAME`** (`r q1_office$ntaname`), containing **`r format(q1_office$total_officearea, big.mark = ",")` sq. ft.** of office space.   
 
 
-***2. Which NYC NTA has the most residential units (unitsses in PLUTO)?***
+***2. Which NYC NTA has the most residential units (unitsres in PLUTO)?***
 
 ```{r}
 #| label: task6-q2
@@ -511,7 +532,7 @@ q3_top_sqft <- q3_density |> slice_max(pop_per_sqft, n = 1)
 q3_top_unit <- q3_density |> slice_max(pop_per_unit, n = 1)
 ```
 
-Measuring by residential floor area, **`r q3_top_sqft$NAME`** (`r q3_top_sqft$ntaname`) has the highest density at **`r round(q3_top_sqft$pop_per_sqft, 4)` residents per sq. ft.** (roughly `r round(1 / q3_top_sqft$pop_per_sqft)` sq. ft. per person). However, when measuring by residential units, the top tract changes to **`r q3_top_unit$NAME`** (`r q3_top_unit$ntaname`), averaging **`r round(q3_top_unit$pop_per_unit, 2)` residents per unit**.  
+Measuring by residential floor area, **`r q3_top_sqft$NAME`** (`r q3_top_sqft$ntaname`) has the highest density at **`r round(q3_top_sqft$pop_per_sqft, 4)` residents per sq. ft.** (roughly `r round(1 / q3_top_sqft$pop_per_sqft)` sq. ft. per person). However, when measuring by residential units, the top tract **remains the same**: **`r q3_top_unit$NAME`** (`r q3_top_unit$ntaname`), averaging **`r round(q3_top_unit$pop_per_unit, 2)` residents per unit**.
 
 
 ***4. What 5 metro areas, other than NYC, have the largest share of population that identify with your ancestry of interest?***
@@ -717,6 +738,8 @@ q6_us_ny |>
 ```
 
 Nationally, Colombian-Americans represent **`r round(q6_us_ny$pct_colombian[1], 2)`%** of the total U.S. population, whereas in New York State they account for **`r round(q6_us_ny$pct_colombian[2], 2)`%**, more than double the national rate.  
+
+Viewed as a share of **all 4,909,250 Colombian-Americans nationwide**, **`r round((q6_us_ny$colombianE[q6_us_ny$NAME == "New York"] / q6_us_ny$colombianE[q6_us_ny$NAME == "United States"]) * 100, 2)`%** live in New York State alone, while **`r round((q4_top_cbsa$colombian_popE / q6_us_ny$colombianE[q6_us_ny$NAME == "United States"]) * 100, 2)`%** live in the Miami–Fort Lauderdale–West Palm Beach metro area.
 
 
 ***7.  Do we observe a roughly linear relationship between population and housing (units or area) across NYC tracts or is the relationship more complex?***
