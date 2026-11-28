@@ -532,7 +532,8 @@ q3_top_sqft <- q3_density |> slice_max(pop_per_sqft, n = 1)
 q3_top_unit <- q3_density |> slice_max(pop_per_unit, n = 1)
 ```
 
-Measuring by residential floor area, **`r q3_top_sqft$NAME`** (`r q3_top_sqft$ntaname`) has the highest density at **`r round(q3_top_sqft$pop_per_sqft, 4)` residents per sq. ft.** (roughly `r round(1 / q3_top_sqft$pop_per_sqft)` sq. ft. per person). However, when measuring by residential units, the top tract **remains the same**: **`r q3_top_unit$NAME`** (`r q3_top_unit$ntaname`), averaging **`r round(q3_top_unit$pop_per_unit, 2)` residents per unit**.
+Measuring by residential floor area, **`r str_remove(q3_top_sqft$NAME, ";.*")`** in **`r q3_top_sqft$ntaname`** (`r q3_top_sqft$boroname`) has the highest apparent density at **`r round(q3_top_sqft$pop_per_sqft, 4)` residents per sq. ft.** (roughly **`r round(1 / q3_top_sqft$pop_per_sqft)` sq. ft. per person**). When measuring by residential units, the top tract remains **`r str_remove(q3_top_unit$NAME, ";.*")`**, averaging **`r round(q3_top_unit$pop_per_unit, 2)` residents per unit**. *(Note: This extreme ratio occurs because Co-op City spans massive superblock tax lots that PLUTO assigns to an adjacent census tract, undercounting the residential floor area and units physically located inside Tract 462.03.)*
+
 
 
 ***4. What 5 metro areas, other than NYC, have the largest share of population that identify with your ancestry of interest?***
@@ -1318,3 +1319,5 @@ Journalist
 ::: {.callout-note title="AI Usage Statement" collapse="true"}
 I used an AI assistant to help structure data acquisition functions for the U.S. Census API (`tidycensus`) and the paginated NYC OpenData PLUTO API (`httr2`), troubleshoot spatial coordinate reference system alignments (`sf`), and format interactive `ggiraph` visualizations. All code was executed, verified, and validated directly by me in RStudio against official 2024 ACS and NYC Planning datasets, as well as the writing and structure design.
 :::
+
+
