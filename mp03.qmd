@@ -10,7 +10,7 @@ format:
 ---
 
 
-In this project we will use the American Community Survey (ACS) conducted by the US Census Bureau and the NYC's primary database of buildings (PLUTO) to explore patterns of population density within the United States. Specifically, we will identify where Colombian-Americans live in NYC and where they have concentrated in the broader USA.
+In this project we will use the American Community Survey (ACS) conducted by the US Census Bureau and NYC's primary database of buildings (PLUTO) to explore patterns of population density within the United States. Specifically, we will identify where Colombian-Americans live in NYC and where they have concentrated in the broader USA.
 
 
 # Data Acquisition 
@@ -591,7 +591,7 @@ q4_top_cbsa |>
 
 ```
 
-As shown in the table above, the Miami-Fort Lauderdale-West Palm Beach, (FL); Orlando-Kissimmee-Sanford, (FL); Bridgeport-Stamford-Danbury, (CT); Trenton-Princeton, (NJ); and, Naples-Marco Island, (FL) are the five metro areas, other than NYC, where Colombian-Americans have the largest share of population.  
+As shown in the table above, the Miami-Fort Lauderdale-West Palm Beach (FL); Orlando-Kissimmee-Sanford (FL); Bridgeport-Stamford-Danbury (CT); Trenton-Princeton (NJ); and, Naples-Marco Island (FL) are the five metro areas, other than NYC, where Colombian-Americans have the largest share of population.  
 
 
 ***5. At a not-too-granular level, describe the distribution of ancestries in a large non-NYC city of your choosing from the previous question.***
