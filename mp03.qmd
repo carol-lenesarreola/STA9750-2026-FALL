@@ -740,7 +740,7 @@ q6_us_ny |>
 
 Nationally, Colombian-Americans represent **`r round(q6_us_ny$pct_colombian[1], 2)`%** of the total U.S. population, whereas in New York State they account for **`r round(q6_us_ny$pct_colombian[2], 2)`%**, more than double the national rate.  
 
-Viewed as a share of **all 4,909,250 Colombian-Americans nationwide**, **`r round((q6_us_ny$colombianE[q6_us_ny$NAME == "New York"] / q6_us_ny$colombianE[q6_us_ny$NAME == "United States"]) * 100, 2)`%** live in New York State alone, while **`r round((q4_top_cbsa$colombian_popE / q6_us_ny$colombianE[q6_us_ny$NAME == "United States"]) * 100, 2)`%** live in the Miami–Fort Lauderdale–West Palm Beach metro area.
+Viewed as a share of **all 4,909,250 Colombian-Americans nationwide**, **`r round((q6_us_ny$colombianE[q6_us_ny$NAME == "New York"] / q6_us_ny$colombianE[q6_us_ny$NAME == "United States"]) * 100, 2)`%** live in New York State alone, while **`r round((q4_top_cbsa$colombian_popE[1] / q6_us_ny$colombianE[q6_us_ny$NAME == "United States"]) * 100, 2)`%** live in the Miami–Fort Lauderdale–West Palm Beach metro area (followed by **`r round((q4_top_cbsa$colombian_popE[2] / q6_us_ny$colombianE[q6_us_ny$NAME == "United States"]) * 100, 2)`%** in Orlando–Kissimmee–Sanford and **`r round((q4_top_cbsa$colombian_popE[3] / q6_us_ny$colombianE[q6_us_ny$NAME == "United States"]) * 100, 2)`%** in Bridgeport–Stamford–Danbury).
 
 
 ***7.  Do we observe a roughly linear relationship between population and housing (units or area) across NYC tracts or is the relationship more complex?***
@@ -1292,9 +1292,9 @@ Have you met the Colombian-Americans in the US? Stepping off the elevated 7 trai
 ### Waves of Migration and Neighborhood Roots
 While small communities of Colombian merchants, students, and professionals settled in Manhattan and Brooklyn during the early twentieth century, a large migration wave was accelerated during the 1960s and 1970s following the 1965 Immigration and Nationality Act. In the late 1990s, a new surge of immigration was the result of the economic and political turbulence of that time. However, Manhattan wasn't affordable for many, specially for housing; therefore, newcomers started looking at central Queens which later became the undisputed capital of Colombian New York.
 
-Today, **`r NYC_NTA_POP |> st_drop_geometry() |> slice_max(nta_colombian_pop, n = 1) |> pull(ntaname)`** leads all New York City neighborhoods with **`r format(NYC_NTA_POP |> st_drop_geometry() |> slice_max(nta_colombian_pop, n = 1) |> pull(nta_colombian_pop), big.mark = ",")` Colombian residents** (**`r round(NYC_NTA_POP |> st_drop_geometry() |> slice_max(nta_colombian_pop, n = 1) |> pull(pct_colombian), 1)`%** of the neighborhood), followed very closely by neighboring **Corona** and **Elmhurst**. Along Northern Boulevard and Roosevelt Avenue, family-owned bakeries, travel agencies, *salsotecas*, and soccer fan clubs are crucial for the daily civic life.
+Today, **`r NYC_NTA_POP |> st_drop_geometry() |> slice_max(nta_colombian_pop, n = 1) |> pull(ntaname)`** leads all New York City neighborhoods with **`r format(NYC_NTA_POP |> st_drop_geometry() |> slice_max(nta_colombian_pop, n = 1) |> pull(nta_colombian_pop), big.mark = ",")` Colombian residents** (**`r round(NYC_NTA_POP |> st_drop_geometry() |> slice_max(nta_colombian_pop, n = 1) |> pull(pct_colombian), 1)`%** of the neighborhood), followed very closely by neighboring **Corona** and **Elmhurst**. Along Northern Boulevard and Roosevelt Avenue, family-owned bakeries, travel agencies, *salsotecas*, and soccer fan clubs are crucial for the Colombian-American daily civic life.
 
-In the map below, we can see Colombian-American neighborhoods across NYC, and clearly Queens still takes the lead of embracing this population. 
+In the map below, we can see Colombian-American neighborhoods across NYC, and clearly Queens still takes the lead on embracing this population. 
 ```{r}
 #| echo: false
 task7_nyc_map
@@ -1304,11 +1304,13 @@ Across the **`r ec2_summary$tract_count[ec2_summary$enclave_group == "Major Colo
 
 ### Beyond the Five Boroughs: The National Footprint
 While the New York–Newark metro area remains a historic gateway, Florida has emerged as the nation's largest concentration hub. Led by the **Miami–Fort Lauderdale–West Palm Beach** metropolitan area (where Colombian-Americans comprise **`r round(q4_top_cbsa$pct_colombian[1], 2)`%** of all residents) and strengthened by a significant increase of communities in Orlando and Tampa. 
+
+In the following map, we can identify that the New York Tri-State area and Florida count as the main hubs for Colombian-Americans in the U.S.
 ```{r}
 #| echo: false
 task7_us_map
 ```
-The Colombian-American population is an extension of not only people, it represents history, traditions, and, above all, dreams of families looking for a better life in the United States. Colombian-Americans welcome and embrace other cultures, you feel it as soon as you try a freshly baked *pandebono* or a very hot *arepa* from a family-owned local bakery in Queens. 
+The Colombian-American community represents not only people, but also history, traditions, and -above all- the dreams of families building a better life in the United States. Colombian-Americans warmly welcome and embrace other cultures; you can feel that hospitality the moment you taste a freshly baked ***pandebono*** or a hot ***arepa*** from a family-owned bakery in Queens. If you have yet to experience it, plan your next visit to sample their delicious food and let yourself be embraced by their vibrant, welcoming culture. 
 
 Carolina Lenes Arreola                    
 Journalist
