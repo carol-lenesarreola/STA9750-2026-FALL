@@ -43,7 +43,7 @@ To ensure full reproducibility without hard-coded local paths, all datasets are 
 Specifically, our pipeline integrates three core tables:
 
 1. **`ENROLL_DETAIL` (IPEDS Fall Enrollment, 2015–2024):** Provides campus-level fall headcount disaggregated by student level, attendance status, and institution ID across 3,221 institution-year records for all credit-bearing students.
-2. **`NY_COLLEGES` (IPEDS Institutional Characteristics):** Maps each `institution_id` to its governing system (`CUNY`, `SUNY`, or private sector) and degree-granting sector (`Two-year` community vs. `Four-year` senior institutions), encompassing 20 CUNY campuses, 58 SUNY campuses, and 290 private institutions across New York State.
+2. **`NY_COLLEGES` (IPEDS Institutional Characteristics):** Maps each `institution_id` to its governing system (`CUNY`, `SUNY`, or private sector) and degree-granting sector (`Two-year` community vs. `Four-year` senior institutions), encompassing all 20 CUNY campuses, 58 SUNY campuses, and 290 two-year and four-year private institutions across New York State (including both nonprofit and for-profit colleges, whereas our group's nonresident benchmark narrows specifically to 178 private nonprofit institutions).
 3. **`CUNY_DATABOOK` (CUNY OAREDA, through Fall 2025):** Extends CUNY system headcount one full academic cycle beyond the latest finalized federal IPEDS release, capturing Fall 2025 recovery dynamics (`246,503` total enrolled students across CUNY).
 
 ```{r}
