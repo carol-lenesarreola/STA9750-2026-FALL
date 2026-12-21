@@ -1,7 +1,763 @@
+---
+title: "Mini-Project #04: Monte Carlo-Informed Selection of CUNY Retirement Plans"
+author: "Carolina Lenes Arreola"
+format:
+  html:
+    code-fold: true
+    toc: true
+---
+```{r}
+#| label: task3-data-acquisition
+#| message: false
+#| warning: false
 
-  ---
-  title: "Mini-Project Placeholder"
-  ---
+library(tidyverse)
+library(httr2)
+library(lubridate)
+library(fs)
+library(gt)
+
+dir_create("data/mp04")
+
+# Read API keys securely from ignored local files (never printed)
+AV_KEY   <- trimws(readLines("alphavantage_key.txt", warn = FALSE)[1])
+FRED_KEY <- trimws(readLines("fred_key.txt", warn = FALSE)[1])
+
+# -------------------------------------------------------------------------
+# 1. Helper Function: Fetch & Cache Monthly Series from FRED via httr2
+# -------------------------------------------------------------------------
+get_fred_monthly <- function(series_id) {
+  cache_file <- path("data/mp04", paste0("fred_", series_id, ".csv"))
   
-  This is a placeholder for STA9750 Mini-Project 4. Check back soon for more!
+  if (!file_exists(cache_file)) {
+    req <- request(paste0("https://api.", "stlouisfed.org/fred/series/observations")) |> 
+      req_url_query(
+        series_id          = series_id,
+        api_key            = FRED_KEY,
+        file_type          = "json",
+        frequency          = "m",
+        aggregation_method = "avg"
+      ) |> 
+      req_retry(max_tries = 3, backoff = ~ 2)
+    
+    resp <- req_perform(req)
+    json_data <- resp_body_json(resp)
+    
+    df <- map_dfr(json_data$observations, \(x) {
+      tibble(
+        date  = as.Date(x$date),
+        value = suppressWarnings(as.numeric(x$value))
+      )
+    }) |> 
+      mutate(ym = floor_date(date, "month")) |> 
+      select(ym, value) |> 
+      filter(!is.na(value))
+    
+    write_csv(df, cache_file)
+  }
   
+  read_csv(cache_file, show_col_types = FALSE)
+}
+
+# -------------------------------------------------------------------------
+# 2. Helper Function: Fetch & Cache Monthly Adjusted ETFs from AlphaVantage
+# -------------------------------------------------------------------------
+get_av_monthly_return <- function(symbol) {
+  cache_file <- path("data/mp04", paste0("av_", symbol, ".csv"))
+  
+  if (!file_exists(cache_file)) {
+    Sys.sleep(1.5)
+    
+    req <- request(paste0("https://www.", "alphavantage.co/query")) |> 
+      req_url_query(
+        `function` = "TIME_SERIES_MONTHLY_ADJUSTED",
+        symbol     = symbol,
+        apikey     = AV_KEY,
+        datatype   = "csv"
+      ) |> 
+      req_retry(max_tries = 3, backoff = ~ 2)
+    
+    resp <- req_perform(req)
+    raw_csv <- read_csv(resp_body_string(resp), show_col_types = FALSE)
+    
+    if (!"timestamp" %in% names(raw_csv)) {
+      stop(paste("AlphaVantage API returned unexpected response for", symbol, ":", paste(names(raw_csv), collapse = ", ")))
+    }
+    
+    df <- raw_csv |> 
+      mutate(ym = floor_date(as.Date(timestamp), "month")) |> 
+      arrange(ym) |> 
+      mutate(monthly_return = (`adjusted close` / lag(`adjusted close`)) - 1) |> 
+      select(ym, monthly_return) |> 
+      filter(!is.na(monthly_return))
+    
+    write_csv(df, cache_file)
+  }
+  
+  read_csv(cache_file, show_col_types = FALSE)
+}
+
+
+# -------------------------------------------------------------------------
+# 3. Download & Transform All 6 Required Series
+# -------------------------------------------------------------------------
+wage_df <- get_fred_monthly("CES0500000003") |> 
+  arrange(ym) |> 
+  mutate(wage_growth = (value / lag(value)) - 1) |> 
+  select(ym, wage_growth) |> 
+  filter(!is.na(wage_growth))
+
+cpi_df <- get_fred_monthly("CPIAUCSL") |> 
+  arrange(ym) |> 
+  mutate(inflation = (value / lag(value)) - 1) |> 
+  select(ym, inflation) |> 
+  filter(!is.na(inflation))
+
+short_debt_df <- get_fred_monthly("DGS2") |> 
+  arrange(ym) |> 
+  mutate(short_debt_ret = (1 + (value / 100))^(1/12) - 1) |> 
+  select(ym, short_debt_ret)
+
+us_eq_df   <- get_av_monthly_return("SPY") |> rename(us_equity_ret   = monthly_return)
+intl_eq_df <- get_av_monthly_return("EFA") |> rename(intl_equity_ret = monthly_return)
+bond_df    <- get_av_monthly_return("AGG") |> rename(bond_ret        = monthly_return)
+
+# -------------------------------------------------------------------------
+# 4. Join All 6 Series into One Clean Monthly Data Frame (Apr 2006 - Dec 2024)
+# -------------------------------------------------------------------------
+MARKET_DATA <- wage_df |> 
+  inner_join(cpi_df,        by = "ym") |> 
+  inner_join(us_eq_df,      by = "ym") |> 
+  inner_join(intl_eq_df,    by = "ym") |> 
+  inner_join(bond_df,       by = "ym") |> 
+  inner_join(short_debt_df, by = "ym") |> 
+  filter(ym >= as.Date("2006-04-01"), ym <= as.Date("2024-12-01")) |> 
+  arrange(ym)
+
+# Verification Table: Confirm exact month count, date range, and missing values
+tibble(
+  Months       = nrow(MARKET_DATA),
+  Start_Date   = min(MARKET_DATA$ym),
+  End_Date     = max(MARKET_DATA$ym),
+  Missing_Vals = sum(is.na(MARKET_DATA))
+) |> 
+  gt() |> 
+  tab_header(
+    title = md("**Task 3 Verification: Aligned Monthly Economic & Market Dataset**"),
+    subtitle = "Combined from FRED (CES0500000003, CPIAUCSL, DGS2) & AlphaVantage (SPY, EFA, AGG)"
+  )
+```
+
+```{r}
+#| label: task4-initial-analysis
+#| message: false
+#| warning: false
+
+# 1. Compute Long-Run Monthly Averages, Volatility, and Annualized Equivalents
+LONG_RUN_STATS <- MARKET_DATA |> 
+  pivot_longer(-ym, names_to = "series", values_to = "ret") |> 
+  group_by(series) |> 
+  summarise(
+    mean_monthly = mean(ret),
+    sd_monthly   = sd(ret),
+    ann_return   = (1 + mean_monthly)^12 - 1,
+    ann_vol      = sd_monthly * sqrt(12),
+    .groups      = "drop"
+  ) |> 
+  mutate(
+    label = case_when(
+      series == "us_equity_ret"   ~ "US Equities (SPY)",
+      series == "intl_equity_ret" ~ "International Equities (EFA)",
+      series == "bond_ret"        ~ "US Aggregate Bonds (AGG)",
+      series == "short_debt_ret"  ~ "Short-Term Debt (2-Yr Treasury)",
+      series == "wage_growth"     ~ "Private Wage Growth (CES)",
+      series == "inflation"       ~ "Inflation (CPI-U)"
+    )
+  )
+
+# Save named vector of long-run monthly averages for Task 6 Fixed-Rate Analysis
+AVG_RATES <- setNames(LONG_RUN_STATS$mean_monthly, LONG_RUN_STATS$series)
+
+# 2. Summary Table (Task 4 Required Table)
+LONG_RUN_STATS |> 
+  select(label, mean_monthly, sd_monthly, ann_return, ann_vol) |> 
+  arrange(desc(ann_return)) |> 
+  gt() |> 
+  tab_header(
+    title = md("**Historical Monthly & Annualized Performance (2006–2024)**"),
+    subtitle = "Long-run averages and volatility across 225 months (Apr 2006 – Dec 2024)"
+  ) |> 
+  cols_label(
+    label        = "Economic / Asset Series",
+    mean_monthly = "Avg Monthly (%)",
+    sd_monthly   = "Monthly SD (%)",
+    ann_return   = "Annualized Return (%)",
+    ann_vol      = "Annualized Volatility (%)"
+  ) |> 
+  fmt_percent(columns = c(mean_monthly, sd_monthly, ann_return, ann_vol), decimals = 2) |> 
+  tab_options(
+    heading.background.color       = "#0F4C5C",
+    column_labels.background.color = "#E0F2FE",
+    column_labels.font.weight      = "bold"
+  )
+
+# 3. Cumulative Growth Figure (Task 4 Required Figure)
+MARKET_DATA |> 
+  mutate(
+    `US Equities (SPY)`        = cumprod(1 + us_equity_ret),
+    `Intl Equities (EFA)`      = cumprod(1 + intl_equity_ret),
+    `US Bonds (AGG)`           = cumprod(1 + bond_ret),
+    `Short-Term Debt (2Y Tsy)` = cumprod(1 + short_debt_ret),
+    `Cumulative Wages`         = cumprod(1 + wage_growth),
+    `Cumulative Inflation`     = cumprod(1 + inflation)
+  ) |> 
+  select(ym, `US Equities (SPY)`:`Cumulative Inflation`) |> 
+  pivot_longer(-ym, names_to = "Series", values_to = "Growth_Index") |> 
+  ggplot(aes(x = ym, y = Growth_Index, color = Series)) +
+  geom_line(linewidth = 0.9) +
+  scale_y_continuous(labels = scales::dollar) +
+  labs(
+    title = "Cumulative Growth of $1 Across Asset Classes & Macro Benchmarks (2006–2024)",
+    subtitle = "Monthly compounded total returns vs. wage and consumer price growth",
+    x = NULL,
+    y = "Cumulative Value ($1 Base)",
+    color = NULL
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+```{r}
+#| label: task5-historical-comparison
+#| message: false
+#| warning: false
+
+# -------------------------------------------------------------------------
+# Helper: Tier VI Employee Contribution Rate based on Annual Salary
+# -------------------------------------------------------------------------
+get_emp_contrib_rate <- function(salary) {
+  case_when(
+    salary <= 45000  ~ 0.0300,
+    salary <= 55000  ~ 0.0350,
+    salary <= 75000  ~ 0.0450,
+    salary <= 100000 ~ 0.0575,
+    TRUE             ~ 0.0600
+  )
+}
+
+# -------------------------------------------------------------------------
+# Core Simulation Function: Working Career (TRS vs. ORP)
+# -------------------------------------------------------------------------
+simulate_career <- function(df, start_age = 35, start_salary = 60000) {
+  n_months <- nrow(df)
+  years_served <- n_months / 12
+  
+  # Track monthly salary growth (compounded monthly from historical wage_growth)
+  # Annual salary at month t determines contribution bracket
+  sim_df <- df |> 
+    mutate(
+      month_idx      = row_number(),
+      age            = start_age + (month_idx - 1) / 12,
+      cum_wage_mult  = cumprod(1 + lag(wage_growth, default = 0)),
+      annual_salary  = start_salary * cum_wage_mult,
+      monthly_salary = annual_salary / 12,
+      emp_rate       = get_emp_contrib_rate(annual_salary),
+      empr_rate      = if_else(month_idx <= 84, 0.08, 0.10),
+      
+      # Age-based Fidelity Freedom Fund portfolio return
+      port_return = case_when(
+        age < 50 ~ 0.54 * us_equity_ret + 0.36 * intl_equity_ret + 0.10 * bond_ret,
+        age < 60 ~ 0.47 * us_equity_ret + 0.32 * intl_equity_ret + 0.21 * bond_ret,
+        age < 75 ~ 0.34 * us_equity_ret + 0.23 * intl_equity_ret + 0.43 * bond_ret,
+        TRUE     ~ 0.19 * us_equity_ret + 0.13 * intl_equity_ret + 0.62 * bond_ret + 0.06 * short_debt_ret
+      ),
+      
+      # Total monthly ORP contribution (Employee + Employer)
+      orp_contrib = monthly_salary * (emp_rate + empr_rate)
+    )
+  
+  # Compound ORP account balance month-by-month: X_{t+1} = X_t * (1 + r_t) + C_t
+  orp_balance <- 0
+  for (i in seq_len(n_months)) {
+    orp_balance <- orp_balance * (1 + sim_df$port_return[i]) + sim_df$orp_contrib[i]
+  }
+  
+  # Compute TRS Final Average Salary (final 36 months) & Annual Pension
+  fas <- mean(tail(sim_df$annual_salary, min(36, n_months)))
+  trs_pct <- case_when(
+    years_served < 20  ~ 0.0167 * years_served,
+    years_served == 20 ~ 0.0175 * years_served,
+    TRUE               ~ 0.35 + 0.02 * (years_served - 20)
+  )
+  trs_annual_initial  <- fas * trs_pct
+  trs_monthly_initial <- trs_annual_initial / 12
+  
+  # ORP Initial Monthly Withdrawal (4% annual rule / 12)
+  orp_monthly_initial <- (orp_balance * 0.04) / 12
+  
+  list(
+    years_served        = years_served,
+    final_salary        = tail(sim_df$annual_salary, 1),
+    fas                 = fas,
+    orp_final_balance   = orp_balance,
+    trs_monthly_initial = trs_monthly_initial,
+    orp_monthly_initial = orp_monthly_initial,
+    monthly_diff        = orp_monthly_initial - trs_monthly_initial,
+    sim_df              = sim_df
+  )
+}
+
+# Run Task 5 on Historical Data (Apr 2006 – Dec 2024, Start Age 35, Start Salary $60,000)
+HIST_CAREER <- simulate_career(MARKET_DATA, start_age = 35, start_salary = 60000)
+
+# Display Formatted Comparison Table
+tibble(
+  Metric = c(
+    "Years of Service (Apr 2006 – Dec 2024)",
+    "Ending Annual Salary",
+    "TRS Final Average Salary (Final 3 Years)",
+    "Final ORP Account Balance at Retirement",
+    "TRS First-Month Pension Benefit",
+    "ORP First-Month Withdrawal (4% Rule)",
+    "First-Month Income Advantage (ORP minus TRS)"
+  ),
+  Value = c(
+    sprintf("%.2f years", HIST_CAREER$years_served),
+    scales::dollar(HIST_CAREER$final_salary),
+    scales::dollar(HIST_CAREER$fas),
+    scales::dollar(HIST_CAREER$orp_final_balance),
+    scales::dollar(HIST_CAREER$trs_monthly_initial),
+    scales::dollar(HIST_CAREER$orp_monthly_initial),
+    scales::dollar(HIST_CAREER$monthly_diff)
+  )
+) |> 
+  gt() |> 
+  tab_header(
+    title = md("**Task 5: Historical Comparison at First Month of Retirement (2006–2024)**"),
+    subtitle = "Hypothetical CUNY hire starting at Age 35 with a $60,000 salary"
+  ) |> 
+  cols_label(
+    Metric = "Retirement Metric",
+    Value  = "Historical Outcome"
+  ) |> 
+  tab_style(
+    style = list(cell_fill(color = "#E6F4F1"), cell_text(weight = "bold", color = "#0F4C5C")),
+    locations = cells_body(rows = 5:7)
+  ) |> 
+  tab_options(
+    heading.background.color       = "#0D9488",
+    column_labels.background.color = "#CCFBF1",
+    column_labels.font.weight      = "bold"
+  )
+```
+```{r}
+#| label: task6-fixed-rate-retirement
+#| message: false
+#| warning: false
+
+# -------------------------------------------------------------------------
+# Core Simulation Function: Retirement Phase (TRS vs. ORP Until Death)
+# -------------------------------------------------------------------------
+simulate_retirement <- function(
+    retire_df,
+    trs_annual_start,
+    orp_balance_start,
+    retire_age      = 53.75,
+    death_age       = 85,
+    withdrawal_rate = 0.04,
+    start_month_num = 1 # 1 = January (September is month 9)
+) {
+  n_retire_months <- nrow(retire_df)
+  
+  trs_annual  <- trs_annual_start
+  orp_balance <- orp_balance_start
+  
+  trs_monthly_vec <- numeric(n_retire_months)
+  orp_monthly_vec <- numeric(n_retire_months)
+  orp_bal_vec     <- numeric(n_retire_months)
+  age_vec         <- numeric(n_retire_months)
+  
+  for (m in seq_len(n_retire_months)) {
+    curr_age <- retire_age + (m - 1) / 12
+    age_vec[m] <- curr_age
+    
+    # Calendar month (1 = Jan, ..., 9 = Sep, ..., 12 = Dec)
+    cal_month <- ((start_month_num + m - 2) %% 12) + 1
+    
+    # Apply TRS COLA every September (after at least 12 months in retirement)
+    if (cal_month == 9 && m >= 12) {
+      # Trailing 12-month compounded inflation
+      trail_cpi <- prod(1 + retire_df$inflation[(m - 11):m]) - 1
+      cola_rate <- pmin(0.03, pmax(0.01, ceiling(0.5 * trail_cpi * 1000) / 1000))
+      
+      # COLA applies ONLY to the first $18,000 of the annual pension
+      eligible_base <- min(trs_annual, 18000)
+      trs_annual    <- trs_annual + (eligible_base * cola_rate)
+    }
+    
+    trs_monthly_vec[m] <- trs_annual / 12
+    
+    # Age-based Fidelity Freedom Fund portfolio return during retirement
+    port_ret <- case_when(
+      curr_age < 50 ~ 0.54 * retire_df$us_equity_ret[m] + 0.36 * retire_df$intl_equity_ret[m] + 0.10 * retire_df$bond_ret[m],
+      curr_age < 60 ~ 0.47 * retire_df$us_equity_ret[m] + 0.32 * retire_df$intl_equity_ret[m] + 0.21 * retire_df$bond_ret[m],
+      curr_age < 75 ~ 0.34 * retire_df$us_equity_ret[m] + 0.23 * retire_df$intl_equity_ret[m] + 0.43 * retire_df$bond_ret[m],
+      TRUE          ~ 0.19 * retire_df$us_equity_ret[m] + 0.13 * retire_df$intl_equity_ret[m] + 0.62 * retire_df$bond_ret[m] + 0.06 * retire_df$short_debt_ret[m]
+    )
+    
+    # Apply monthly investment return, then withdraw (withdrawal_rate / 12)
+    orp_balance <- orp_balance * (1 + port_ret)
+    withdrawal  <- max(0, orp_balance * (withdrawal_rate / 12))
+    orp_balance <- max(0, orp_balance - withdrawal)
+    
+    orp_monthly_vec[m] <- withdrawal
+    orp_bal_vec[m]     <- orp_balance
+  }
+  
+  tibble(
+    retire_month = seq_len(n_retire_months),
+    age          = age_vec,
+    trs_income   = trs_monthly_vec,
+    orp_income   = orp_monthly_vec,
+    orp_balance  = orp_bal_vec,
+    income_gap   = orp_income - trs_income
+  )
+}
+
+# Build 375-month (Age 53.75 -> Age 85) constant-rate projection table from AVG_RATES
+n_proj_months <- round((85 - 53.75) * 12)
+
+FIXED_RETIRE_INPUT <- tibble(
+  wage_growth     = rep(AVG_RATES["wage_growth"], n_proj_months),
+  inflation       = rep(AVG_RATES["inflation"], n_proj_months),
+  us_equity_ret   = rep(AVG_RATES["us_equity_ret"], n_proj_months),
+  intl_equity_ret = rep(AVG_RATES["intl_equity_ret"], n_proj_months),
+  bond_ret        = rep(AVG_RATES["bond_ret"], n_proj_months),
+  short_debt_ret  = rep(AVG_RATES["short_debt_ret"], n_proj_months)
+)
+
+TASK6_SIM <- simulate_retirement(
+  retire_df         = FIXED_RETIRE_INPUT,
+  trs_annual_start  = HIST_CAREER$trs_monthly_initial * 12,
+  orp_balance_start = HIST_CAREER$orp_final_balance,
+  retire_age        = 53.75,
+  death_age         = 85,
+  withdrawal_rate   = 0.04,
+  start_month_num   = 1 # Retirement begins January 2025
+)
+
+# 1. Summary Table for Task 6
+tibble(
+  Metric = c(
+    "Average Monthly Retirement Income",
+    "First-Month Retirement Income (Age 53.75)",
+    "Final-Month Retirement Income (Age 85)",
+    "Total Cumulative Retirement Income (31.25 Years)",
+    "Remaining Estate / Bequest Value at Death (Age 85)",
+    "Maximum Monthly Income Advantage (ORP minus TRS)",
+    "Minimum Monthly Income Advantage (ORP minus TRS)"
+  ),
+  TRS = c(
+    scales::dollar(mean(TASK6_SIM$trs_income)),
+    scales::dollar(first(TASK6_SIM$trs_income)),
+    scales::dollar(last(TASK6_SIM$trs_income)),
+    scales::dollar(sum(TASK6_SIM$trs_income)),
+    "$0 (Pension ends at death)",
+    "—",
+    "—"
+  ),
+  ORP = c(
+    scales::dollar(mean(TASK6_SIM$orp_income)),
+    scales::dollar(first(TASK6_SIM$orp_income)),
+    scales::dollar(last(TASK6_SIM$orp_income)),
+    scales::dollar(sum(TASK6_SIM$orp_income)),
+    scales::dollar(last(TASK6_SIM$orp_balance)),
+    scales::dollar(max(TASK6_SIM$income_gap)),
+    scales::dollar(min(TASK6_SIM$income_gap))
+  )
+) |> 
+  gt() |> 
+  tab_header(
+    title = md("**Task 6: Fixed-Rate Retirement Projection (Age 53.75 to Age 85)**"),
+    subtitle = "Using long-run historical average returns (2006–2024) and a 4% annual ORP withdrawal rate"
+  ) |> 
+  tab_style(
+    style = list(cell_fill(color = "#E6F4F1"), cell_text(weight = "bold", color = "#0F4C5C")),
+    locations = cells_body(rows = c(1, 4, 5))
+  ) |> 
+  tab_options(
+    heading.background.color       = "#0D9488",
+    column_labels.background.color = "#CCFBF1",
+    column_labels.font.weight      = "bold"
+  )
+
+# 2. Trajectory Chart: Monthly Retirement Income Over Time
+TASK6_SIM |> 
+  select(age, `TRS Pension (with COLA)` = trs_income, `ORP Withdrawal (4% Rule)` = orp_income) |> 
+  pivot_longer(-age, names_to = "Plan", values_to = "Monthly_Income") |> 
+  ggplot(aes(x = age, y = Monthly_Income, color = Plan)) +
+  geom_line(linewidth = 1.1) +
+  scale_y_continuous(labels = scales::dollar) +
+  labs(
+    title = "Projected Monthly Retirement Income: TRS vs. ORP (Fixed-Rate Baseline)",
+    subtitle = "After an 18.75-year career, TRS leads in monthly income while ORP retains a large estate",
+    x = "Retiree Age",
+    y = "Monthly Retirement Income",
+    color = NULL
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+```{r}
+#| label: task7-monte-carlo-bootstrap
+#| message: false
+#| warning: false
+
+set.seed(9750)
+
+# -------------------------------------------------------------------------
+# Helper: Run One Full Lifetime Bootstrap (30-Yr Career + 20-Yr Retirement)
+# -------------------------------------------------------------------------
+run_one_bootstrap <- function(
+    sim_id,
+    hist_df,
+    start_age       = 35,
+    retire_age      = 65,
+    death_age       = 85,
+    start_salary    = 60000,
+    withdrawal_rate = 0.04
+) {
+  work_months   <- (retire_age - start_age) * 12   # 360 months (30 yrs)
+  retire_months <- (death_age - retire_age) * 12   # 240 months (20 yrs)
+  total_months  <- work_months + retire_months     # 600 months (50 yrs)
+  
+  # Resample full historical months with replacement to preserve cross-asset correlations
+  boot_df <- hist_df |> 
+    slice_sample(n = total_months, replace = TRUE)
+  
+  work_df   <- boot_df[1:work_months, ]
+  retire_df <- boot_df[(work_months + 1):total_months, ]
+  
+  # Simulate working career (Age 35 -> 65)
+  career <- simulate_career(work_df, start_age = start_age, start_salary = start_salary)
+  
+  # Simulate retirement (Age 65 -> 85)
+  retire <- simulate_retirement(
+    retire_df         = retire_df,
+    trs_annual_start  = career$trs_monthly_initial * 12,
+    orp_balance_start = career$orp_final_balance,
+    retire_age        = retire_age,
+    death_age         = death_age,
+    withdrawal_rate   = withdrawal_rate,
+    start_month_num   = 1
+  )
+  
+  tibble(
+    sim_id          = sim_id,
+    withdrawal_rate = withdrawal_rate,
+    orp_end_career  = career$orp_final_balance,
+    trs_init_mo     = career$trs_monthly_initial,
+    orp_init_mo     = career$orp_monthly_initial,
+    trs_avg_mo      = mean(retire$trs_income),
+    orp_avg_mo      = mean(retire$orp_income),
+    trs_total_inc   = sum(retire$trs_income),
+    orp_total_inc   = sum(retire$orp_income),
+    orp_bequest     = last(retire$orp_balance),
+    orp_exhausted   = any(retire$orp_balance < 100), # Effectively depleted (< $100)
+    orp_beats_trs   = sum(retire$orp_income) > sum(retire$trs_income),
+    pct_months_orp_higher = mean(retire$orp_income > retire$trs_income)
+  )
+}
+
+# Run 250 simulations across 4%, 5%, and 6% withdrawal rates (750 total runs)
+MC_RESULTS <- map_dfr(c(0.04, 0.05, 0.06), \(w_rate) {
+  map_dfr(1:250, \(id) {
+    run_one_bootstrap(
+      sim_id          = id,
+      hist_df         = MARKET_DATA,
+      start_age       = 35,
+      retire_age      = 65,
+      death_age       = 85,
+      start_salary    = 60000,
+      withdrawal_rate = w_rate
+    )
+  })
+})
+
+# -------------------------------------------------------------------------
+# 1. Summary Table Across Withdrawal Rates (Task 7 Required Metrics)
+# -------------------------------------------------------------------------
+MC_SUMMARY <- MC_RESULTS |> 
+  group_by(withdrawal_rate) |> 
+  summarise(
+    Prob_ORP_Beats_TRS   = mean(orp_beats_trs),
+    Prob_ORP_Exhausted   = mean(orp_exhausted),
+    Median_TRS_Monthly   = median(trs_avg_mo),
+    Median_ORP_Monthly   = median(orp_avg_mo),
+    Pct_Months_ORP_Wins  = mean(pct_months_orp_higher),
+    Median_ORP_Bequest   = median(orp_bequest),
+    .groups              = "drop"
+  )
+
+MC_SUMMARY |> 
+  mutate(Rate_Label = paste0(withdrawal_rate * 100, "% Annual Withdrawal")) |> 
+  select(
+    Rate_Label, Prob_ORP_Beats_TRS, Prob_ORP_Exhausted,
+    Median_TRS_Monthly, Median_ORP_Monthly, Pct_Months_ORP_Wins, Median_ORP_Bequest
+  ) |> 
+  gt() |> 
+  tab_header(
+    title = md("**Task 7: Monte Carlo Bootstrap Results Across 250 Simulated Careers**"),
+    subtitle = "30-year CUNY career (Age 35–65) + 20-year retirement (Age 65–85), $60,000 starting salary"
+  ) |> 
+  cols_label(
+    Rate_Label          = "ORP Withdrawal Strategy",
+    Prob_ORP_Beats_TRS  = "Prob. ORP Total Income > TRS",
+    Prob_ORP_Exhausted  = "Prob. ORP Depleted (<$100)",
+    Median_TRS_Monthly  = "Median TRS Monthly",
+    Median_ORP_Monthly  = "Median ORP Monthly",
+    Pct_Months_ORP_Wins = "Avg % Months ORP > TRS",
+    Median_ORP_Bequest  = "Median Estate at Death"
+  ) |> 
+  fmt_percent(columns = c(Prob_ORP_Beats_TRS, Prob_ORP_Exhausted, Pct_Months_ORP_Wins), decimals = 1) |> 
+  fmt_currency(columns = c(Median_TRS_Monthly, Median_ORP_Monthly, Median_ORP_Bequest), decimals = 0) |> 
+  tab_style(
+    style = list(cell_fill(color = "#E6F4F1"), cell_text(weight = "bold", color = "#0F4C5C")),
+    locations = cells_body(rows = 1)
+  ) |> 
+  tab_options(
+    heading.background.color       = "#0D9488",
+    column_labels.background.color = "#CCFBF1",
+    column_labels.font.weight      = "bold"
+  )
+
+# -------------------------------------------------------------------------
+# 2. Distribution Chart: Average Monthly Retirement Income (4% Rule)
+# -------------------------------------------------------------------------
+MC_RESULTS |> 
+  filter(withdrawal_rate == 0.04) |> 
+  select(sim_id, `TRS Pension` = trs_avg_mo, `ORP (4% Withdrawal)` = orp_avg_mo) |> 
+  pivot_longer(-sim_id, names_to = "Plan", values_to = "Avg_Monthly_Income") |> 
+  ggplot(aes(x = Avg_Monthly_Income, fill = Plan)) +
+  geom_density(alpha = 0.55) +
+  scale_x_continuous(labels = scales::dollar) +
+  labs(
+    title = "Distribution of Average Monthly Retirement Income (250 Bootstrap Simulations)",
+    subtitle = "ORP offers right-tail upside and bequest value, while TRS provides a higher, tighter income floor",
+    x = "Average Monthly Retirement Income (Ages 65–85)",
+    y = "Simulation Density",
+    fill = NULL
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+```{r}
+#| label: task8-sensitivity-and-interactive
+#| message: false
+#| warning: false
+
+library(ggiraph)
+
+# -------------------------------------------------------------------------
+# 1. Demographic & Salary Sensitivity Table (Required for Executive Memo)
+# -------------------------------------------------------------------------
+scenarios <- tribble(
+  ~Profile,                           ~start_age, ~retire_age, ~start_salary,
+  "Early-Career Lecturer (20 Yrs)",   30,         50,          55000,
+  "Standard Faculty Hire (30 Yrs)",   35,         65,          65000,
+  "Senior Hire / Full Prof (25 Yrs)", 40,         65,          105000
+)
+
+set.seed(9750)
+SENSITIVITY_SUMMARY <- pmap_dfr(scenarios, \(Profile, start_age, retire_age, start_salary) {
+  sims <- map_dfr(1:150, \(id) {
+    run_one_bootstrap(
+      sim_id          = id,
+      hist_df         = MARKET_DATA,
+      start_age       = start_age,
+      retire_age      = retire_age,
+      death_age       = 85,
+      start_salary    = start_salary,
+      withdrawal_rate = 0.04
+    )
+  })
+  
+  tibble(
+    Profile            = Profile,
+    Start_Salary       = start_salary,
+    Years_Worked       = retire_age - start_age,
+    Prob_ORP_Wins      = mean(sims$orp_beats_trs),
+    Median_TRS_Monthly = median(sims$trs_avg_mo),
+    Median_ORP_Monthly = median(sims$orp_avg_mo),
+    Median_ORP_Bequest = median(sims$orp_bequest)
+  )
+})
+
+SENSITIVITY_SUMMARY |> 
+  gt() |> 
+  tab_header(
+    title = md("**Decision Matrix: TRS vs. ORP Across CUNY Faculty Profiles (4% Rule)**"),
+    subtitle = "150 Monte Carlo bootstrap lifetimes per profile (retiring through Age 85)"
+  ) |> 
+  cols_label(
+    Profile            = "Employee Profile",
+    Start_Salary       = "Starting Salary",
+    Years_Worked       = "Career Length",
+    Prob_ORP_Wins      = "Prob. ORP Income > TRS",
+    Median_TRS_Monthly = "Median TRS Monthly",
+    Median_ORP_Monthly = "Median ORP Monthly",
+    Median_ORP_Bequest = "Median Estate at Death"
+  ) |> 
+  fmt_currency(columns = c(Start_Salary, Median_TRS_Monthly, Median_ORP_Monthly, Median_ORP_Bequest), decimals = 0) |> 
+  fmt_percent(columns = Prob_ORP_Wins, decimals = 1) |> 
+  tab_style(
+    style = list(cell_fill(color = "#E6F4F1"), cell_text(weight = "bold", color = "#0F4C5C")),
+    locations = cells_body(rows = 2)
+  ) |> 
+  tab_options(
+    heading.background.color       = "#0D9488",
+    column_labels.background.color = "#CCFBF1",
+    column_labels.font.weight      = "bold"
+  )
+
+# -------------------------------------------------------------------------
+# 2. Extra Credit #01: Interactive ggiraph Scatterplot of 250 Simulations
+# -------------------------------------------------------------------------
+p_interactive_mc <- MC_RESULTS |> 
+  filter(withdrawal_rate == 0.04) |> 
+  mutate(
+    Winner = if_else(orp_beats_trs, "ORP Total Income > TRS", "TRS Total Income > ORP"),
+    tooltip_txt = paste0(
+      "<b>Simulation #", sim_id, "</b><br>",
+      "Winner: ", Winner, "<br>",
+      "TRS Avg Monthly: ", scales::dollar(round(trs_avg_mo)), "<br>",
+      "ORP Avg Monthly: ", scales::dollar(round(orp_avg_mo)), "<br>",
+      "ORP Estate at Age 85: ", scales::dollar(round(orp_bequest))
+    )
+  ) |> 
+  ggplot(aes(x = trs_avg_mo, y = orp_avg_mo, color = Winner)) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "gray40") +
+  geom_point_interactive(
+    aes(tooltip = tooltip_txt, data_id = sim_id),
+    alpha = 0.7, size = 2.4
+  ) +
+  scale_x_continuous(labels = scales::dollar) +
+  scale_y_continuous(labels = scales::dollar) +
+  scale_color_manual(values = c("ORP Total Income > TRS" = "#0D9488", "TRS Total Income > ORP" = "#E11D48")) +
+    labs(
+    title = "Interactive Monte Carlo: Monthly TRS vs. ORP Income",
+    subtitle = "Points above the dashed 45° line show where ORP beats TRS",
+    x = "Average Monthly TRS Pension (Ages 65–85)",
+    y = "Average Monthly ORP Withdrawal (Ages 65–85)",
+    color = NULL
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+girafe(
+  ggobj = p_interactive_mc,
+  width_svg = 8,
+  height_svg = 5,
+  options = list(opts_hover(css = "fill:black;r:4.5pt;"))
+)
+
+```
