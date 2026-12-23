@@ -348,7 +348,7 @@ tibble(
 ) |> 
   gt() |> 
   tab_header(
-    title = md("**Task 5: Historical Comparison at First Month of Retirement (2006–2024)**"),
+    title = md("**Task 5: Historical Comparison at First Month of Retirement (2006-2024)**"),
     subtitle = "Hypothetical CUNY hire starting at Age 35 with a $60,000 salary"
   ) |> 
   cols_label(
@@ -427,7 +427,7 @@ simulate_retirement <- function(
       TRUE          ~ 0.19 * retire_df$us_equity_ret[m] + 0.13 * retire_df$intl_equity_ret[m] + 0.62 * retire_df$bond_ret[m] + 0.06 * retire_df$short_debt_ret[m]
     )
     
-    # Apply monthly investment return, then withdraw (withdrawal_rate / 12)
+    # Applying monthly investment return, then withdraw (withdrawal_rate / 12)
     orp_balance <- orp_balance * (1 + port_ret)
     withdrawal  <- max(0, orp_balance * (withdrawal_rate / 12))
     orp_balance <- max(0, orp_balance - withdrawal)
@@ -446,7 +446,7 @@ simulate_retirement <- function(
   )
 }
 
-# Build 375-month (Age 53.75 -> Age 85) constant-rate projection table from AVG_RATES
+# Building a 375-month (Age 53.75 -> Age 85) constant-rate projection table from AVG_RATES
 n_proj_months <- round((85 - 53.75) * 12)
 
 FIXED_RETIRE_INPUT <- tibble(
@@ -485,8 +485,8 @@ tibble(
     scales::dollar(last(TASK6_SIM$trs_income)),
     scales::dollar(sum(TASK6_SIM$trs_income)),
     "$0 (Pension ends at death)",
-    "—",
-    "—"
+    "---",
+    "---"
   ),
   ORP = c(
     scales::dollar(mean(TASK6_SIM$orp_income)),
@@ -531,12 +531,12 @@ TASK6_SIM |>
   theme_minimal() +
   theme(legend.position = "bottom")
 ```
-**Fixed-Rate Takeaways:** Under constant long-run average returns, the retiree **never exhausts their ORP savings** and leaves a substantial estate of **`r scales::dollar(last(TASK6_SIM$orp_balance))`** at age 85, whereas TRS pension payments terminate at death. However, TRS delivers higher ongoing cash flow throughout retirement—averaging **`r scales::dollar(mean(TASK6_SIM$trs_income))`/month** compared to **`r scales::dollar(mean(TASK6_SIM$orp_income))`/month** under ORP—with the monthly income gap (`ORP minus TRS`) ranging from **`r scales::dollar(min(TASK6_SIM$income_gap))`** at retirement onset to **`r scales::dollar(max(TASK6_SIM$income_gap))`** by age 85.
+**Fixed-Rate Takeaways:** Under constant long-run average returns, the retiree **never exhausts their ORP savings** and leaves a substantial estate of **`r scales::dollar(last(TASK6_SIM$orp_balance))`** at age 85, whereas TRS pension payments terminate at death. However, TRS delivers higher ongoing cash flow throughout retirement, averaging **`r scales::dollar(mean(TASK6_SIM$trs_income))`/month** compared to **`r scales::dollar(mean(TASK6_SIM$orp_income))`/month** under ORP, with the monthly income gap (`ORP minus TRS`) ranging from **`r scales::dollar(min(TASK6_SIM$income_gap))`** at retirement onset to **`r scales::dollar(max(TASK6_SIM$income_gap))`** by age 85.
 
 
 # Monte Carlo Analysis
 
-Because real-world markets never deliver smooth, constant returns every year, we next evaluate sequence-of-returns risk using 250 bootstrap Monte Carlo simulations across a full 30-year CUNY career (ages 35–65) and a 20-year retirement (ages 65–85). By resampling entire historical months with replacement, each simulated lifetime preserves realistic cross-asset correlations while testing how ORP performs against TRS across 4%, 5%, and 6% annual withdrawal rates.
+Because real-world markets never deliver smooth, constant returns every year, we next evaluate the sequence-of-returns risk using 250 bootstrap Monte Carlo simulations across a full 30-year CUNY career (ages 35-65) and a 20-year retirement (ages 65-85). By resampling entire historical months with replacement, each simulated lifetime preserves realistic cross-asset correlations while testing how ORP performs against TRS across 4%, 5%, and 6% annual withdrawal rates.
 
 
 ```{r}
@@ -809,14 +809,14 @@ girafe(
 
 ### Executive Summary
 
-Based on **250 bootstrap Monte Carlo simulations** modeled on 2006-2024 historical market and macroeconomic returns, neither retirement plan dominates across every personal circumstance. For our baseline CUNY hire (starting at age 35 on a $60,000 salary, retiring at age 65, and living to age 85), the **TRS defined-benefit pension** delivers higher median monthly cash flow (**`r scales::dollar(MC_SUMMARY$Median_TRS_Monthly[1])`** vs. **`r scales::dollar(MC_SUMMARY$Median_ORP_Monthly[1])`** under a 4% ORP withdrawal rule), outperforming ORP in total cumulative income across **`r scales::percent(1 - MC_SUMMARY$Prob_ORP_Beats_TRS[1], accuracy = 0.1)`** of simulated lifetimes. Conversely, the **ORP defined-contribution plan** eliminates depletion risk under a 4% draw (**`r scales::percent(MC_SUMMARY$Prob_ORP_Exhausted[1], accuracy = 0.1)`** exhaustion rate) while leaving a median terminal estate of **`r scales::dollar(MC_SUMMARY$Median_ORP_Bequest[1])`**—an asset that disappears upon death under TRS.
+Based on **250 bootstrap Monte Carlo simulations** modeled on 2006-2024 historical market and macroeconomic returns, neither retirement plan dominates across every personal circumstance. For our baseline CUNY hire (starting at age 35 on a $60,000 salary, retiring at age 65, and living to age 85), the **TRS defined-benefit pension** delivers higher median monthly cash flow (**`r scales::dollar(MC_SUMMARY$Median_TRS_Monthly[1])`** vs. **`r scales::dollar(MC_SUMMARY$Median_ORP_Monthly[1])`** under a 4% ORP withdrawal rule), outperforming ORP in total cumulative income across **`r scales::percent(1 - MC_SUMMARY$Prob_ORP_Beats_TRS[1], accuracy = 0.1)`** of simulated lifetimes. Conversely, the **ORP defined-contribution plan** eliminates depletion risk under a 4% draw (**`r scales::percent(MC_SUMMARY$Prob_ORP_Exhausted[1], accuracy = 0.1)`** exhaustion rate) while leaving a median terminal estate of **`r scales::dollar(MC_SUMMARY$Median_ORP_Bequest[1])`**, an asset that disappears upon death under TRS.
 
 ---
 
 ### Key Decision Factors: Tailoring the Choice to Your Profile
 
 1. **Current Age & Expected Career Tenure:**
-   * **Under 20 Years of Expected Service (Favor ORP):** TRS pension multipliers step up significantly at the 20-year mark (jumping from `1.67% × N` to `1.75% × N`, plus `2.0%` per additional year). As shown in our decision matrix, an early-career lecturer working 20 years (ages 30–50) sees ORP outperform TRS in **`r scales::percent(SENSITIVITY_SUMMARY$Prob_ORP_Wins[1], accuracy = 0.1)`** of simulated lifetimes, whereas a 30-year career (ages 35–65) shifts the advantage heavily toward TRS (**`r scales::percent(1 - SENSITIVITY_SUMMARY$Prob_ORP_Wins[2], accuracy = 0.1)`** win rate for TRS). Additionally, ORP employer contributions vest after just **one year**, making ORP far more portable if you leave CUNY mid-career.
+   * **Under 20 Years of Expected Service (Favor ORP):** TRS pension multipliers step up significantly at the 20-year mark (jumping from `1.67% × N` to `1.75% × N`, plus `2.0%` per additional year). As shown in our decision matrix, an early-career lecturer working 20 years (ages 30-50) sees ORP outperform TRS in **`r scales::percent(SENSITIVITY_SUMMARY$Prob_ORP_Wins[1], accuracy = 0.1)`** of simulated lifetimes, whereas a 30-year career (ages 35-65) shifts the advantage heavily toward TRS (**`r scales::percent(1 - SENSITIVITY_SUMMARY$Prob_ORP_Wins[2], accuracy = 0.1)`** win rate for TRS). Additionally, ORP employer contributions vest after just **one year**, making ORP far more portable if you leave CUNY mid-career.
    * **25+ Years of Expected Service (Favor TRS):** Long-tenured faculty capture the steeper TRS pension formula and avoid bearing investment risk during their peak earning years.
 
 2. **Starting Salary & Tier VI Contribution Brackets:**
@@ -824,23 +824,23 @@ Based on **250 bootstrap Monte Carlo simulations** modeled on 2006-2024 historic
 
 3. **Expected Lifetime (Longevity) & Legacy Goals:**
 
-   * **Long Life Expectancy (Age 85+):** TRS acts as state-backed longevity insurance—monthly payments continue for life regardless of whether you live to 85, 95, or 100. Under ORP, living well past age 85 or increasing annual withdrawals to **6%** raises depletion risk to **`r scales::percent(MC_SUMMARY$Prob_ORP_Exhausted[3], accuracy = 0.1)`** and shrinks remaining savings.
+   * **Long Life Expectancy (Age 85+):** TRS acts as state-backed longevity insurance, monthly payments continue for life regardless of whether you live to 85, 95, or 100. Under ORP, living well past age 85 or increasing annual withdrawals to **6%** raises depletion risk to **`r scales::percent(MC_SUMMARY$Prob_ORP_Exhausted[3], accuracy = 0.1)`** and shrinks remaining savings.
    
    * **Bequest & Heir Priorities:** TRS pension checks stop at death (unless you accept a reduced joint-survivor benefit). If leaving generational wealth or flexible liquidity to heirs is a primary goal, ORP's **`r scales::dollar(MC_SUMMARY$Median_ORP_Bequest[1])`** median bequest (at a 4% draw) is a decisive advantage.
 
 4. **Risk Tolerance & Withdrawal Flexibility:**
    * **Low Risk Tolerance:** Choose **TRS** if market drawdowns near retirement would cause financial stress. TRS insulates you completely from sequence-of-returns risk.
    
-   * **Moderate-to-High Risk Tolerance:** Choose **ORP** if you are comfortable riding out equity volatility in exchange for upside tail potential (the right-hand tail of our Monte Carlo density distribution, where strong bull markets push ORP monthly withdrawals above **$8,000–$12,000/month**) and the ability to adjust withdrawal rates dynamically between **4% and 6%**.
+   * **Moderate-to-High Risk Tolerance:** Choose **ORP** if you are comfortable riding out equity volatility in exchange for upside tail potential (the right-hand tail of our Monte Carlo density distribution, where strong bull markets push ORP monthly withdrawals above **$8,000-$12,000/month**) and the ability to adjust withdrawal rates dynamically between **4% and 6%**.
 
 ---
 
 ### Uncertainty & Limitations of Our Bootstrap Methodology
 While bootstrap Monte Carlo simulation captures realistic market volatility far better than a single fixed-rate projection, prospective employees should weigh four important limitations when interpreting these probabilities:
 
-* **Historical Window Bias (2006–2024):** Our 225-month sample includes the 2008 Global Financial Crisis, the post-2009 U.S. equity bull market, and the 2021–2023 inflation surge, but it does not capture prolonged stagflation eras like the 1970s or structural shifts in future interest rates. Future asset returns may differ materially from the past two decades.
+* **Historical Window Bias (2006-2024):** Our 225-month sample includes the 2008 Global Financial Crisis, the post-2009 U.S. equity bull market, and the 2021-2023 inflation surge, but it does not capture prolonged stagflation eras like the 1970s or structural shifts in future interest rates. Future asset returns may differ materially from the past two decades.
 
-* **Loss of Multi-Month Serial Correlation:** Resampling individual months independently (`i.i.d.` monthly bootstrap) preserves same-month cross-asset correlations (such as stocks and bonds moving together in a given month), but breaks multi-year momentum, protracted recessions, and mean-reverting inflation cycles.
+* **Loss of Multi-Month Serial Correlation:** Resampling individual months independently (`i.i.d.` monthly bootstrap) preserves same-month cross-asset correlations (such as stocks and bonds moving together in a given month), but breaks multi-year trends, like long recessions or periods of high inflation that last for several years.
 
 * **Static Tier VI Brackets & Fixed Glide Path:** Our model holds Tier VI salary brackets constant in nominal dollars (causing bracket creep as wages grow) and assumes strict adherence to the Fidelity Freedom Fund target-date glide path without tax-loss harvesting, supplemental 403(b)/457(b) savings, or Social Security integration.
 
