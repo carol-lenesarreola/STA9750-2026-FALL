@@ -799,7 +799,6 @@ girafe(
 
 ```
 
-## Executive Recommendation
 
 ## Financial Advisor Memorandum: Choosing Between CUNY TRS and ORP
 
@@ -816,7 +815,7 @@ Based on **250 bootstrap Monte Carlo simulations** modeled on 2006-2024 historic
 ### Key Decision Factors: Tailoring the Choice to Your Profile
 
 1. **Current Age & Expected Career Tenure:**
-   * **Under 20 Years of Expected Service (Favor ORP):** TRS pension multipliers step up significantly at the 20-year mark (jumping from `1.67% × N` to `1.75% × N`, plus `2.0%` per additional year). As shown in our decision matrix, an early-career lecturer working 20 years (ages 30-50) sees ORP outperform TRS in **`r scales::percent(SENSITIVITY_SUMMARY$Prob_ORP_Wins[1], accuracy = 0.1)`** of simulated lifetimes, whereas a 30-year career (ages 35-65) shifts the advantage heavily toward TRS (**`r scales::percent(1 - SENSITIVITY_SUMMARY$Prob_ORP_Wins[2], accuracy = 0.1)`** win rate for TRS). Additionally, ORP employer contributions vest after just **one year**, making ORP far more portable if you leave CUNY mid-career.
+   * **Under 20 Years of Expected Service (Favor ORP):** TRS pension multipliers step up significantly at the 20-year mark (jumping from 1.67% × N to 1.75% × N, plus 2.0% per additional year). As shown in our decision matrix, an early-career lecturer working 20 years (ages 30-50) sees ORP outperform TRS in **`r scales::percent(SENSITIVITY_SUMMARY$Prob_ORP_Wins[1], accuracy = 0.1)`** of simulated lifetimes, whereas a 30-year career (ages 35-65) shifts the advantage heavily toward TRS (**`r scales::percent(1 - SENSITIVITY_SUMMARY$Prob_ORP_Wins[2], accuracy = 0.1)`** win rate for TRS). Additionally, ORP employer contributions vest after just **one year**, making ORP far more portable if you leave CUNY mid-career.
    * **25+ Years of Expected Service (Favor TRS):** Long-tenured faculty capture the steeper TRS pension formula and avoid bearing investment risk during their peak earning years.
 
 2. **Starting Salary & Tier VI Contribution Brackets:**
